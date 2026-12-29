@@ -1,0 +1,188 @@
+//! Binary layout constants and little-endian primitives of the `.meph` v1 container.
+
+use malik_eph_core::{Body, EphError, QualityFlag};
+
+use crate::chebyshev::MAX_DEGREE;
+
+/// File magic.
+pub const MAGIC: [u8; 4] = *b"MEPH";
+/// Format version written and accepted by this crate.
+pub const VERSION: u16 = 1;
+/// Fixed header length in bytes.
+pub const HEADER_LEN: usize = 64;
+/// Fixed directory entry length in bytes.
+pub const DIR_ENTRY_LEN: usize = 64;
+/// Byte offset of the 64-bit checksum field inside the header.
+pub const CHECKSUM_OFFSET: usize = 48;
+
+/// Largest quantized magnitude used by [`Encoding::QuantizedI32`] (kept below `i32::MAX`).
+pub(crate) const QUANT_MAX: f64 = 2_147_483_000.0;
+
+/// Per-segment coefficient encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Encoding {
+    /// Raw `f64` Chebyshev coefficients `c_0..=c_N` for x, y and z.
+    Float64 = 0,
+    /// Per granule: `c_0` of each axis as `f64`, one `f32` scale and
+    /// derivative-weighted `i32` integers `q_k = round(c_k k^2 / scale)`, `k = 1..=N`.
+    QuantizedI32 = 1,
+}
+
+impl Encoding {
+    /// Decodes the on-disk tag.
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Float64),
+            1 => Some(Self::QuantizedI32),
+            _ => None,
+        }
+    }
+
+    /// Bytes per granule for a given degree.
+    pub const fn granule_len(self, degree: u16) -> usize {
+        let n = degree as usize;
+        match self {
+            Self::Float64 => 3 * (n + 1) * 8,
+            Self::QuantizedI32 => 3 * 8 + 4 + 3 * n * 4,
+        }
+    }
+}
+
+/// Decodes an on-disk quality tag.
+pub const fn quality_from_u8(v: u8) -> Option<QualityFlag> {
+    match v {
+        0 => Some(QualityFlag::Observational),
+        1 => Some(QualityFlag::NumericalIntegration),
+        2 => Some(QualityFlag::ChaoticExtrapolation),
+        3 => Some(QualityFlag::Analytical),
+        _ => None,
+    }
+}
+
+/// Parsed directory entry describing one segment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SegmentEntry {
+    pub body: Body,
+    pub quality: QualityFlag,
+    pub segment_start_jd: f64,
+    pub segment_end_jd: f64,
+    pub granule_days: f64,
+    pub degree: u16,
+    pub encoding: Encoding,
+    pub granule_count: u32,
+    /// Absolute byte offset of the segment payload within the file.
+    pub byte_offset: u64,
+    pub byte_len: u64,
+}
+
+impl SegmentEntry {
+    /// Number of granules needed to cover `[start, end]` with `granule_days`.
+    pub(crate) fn required_granules(start: f64, end: f64, granule_days: f64) -> f64 {
+        let ratio = (end - start) / granule_days;
+        (ratio - 1e-9).ceil().max(1.0)
+    }
+
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(self.body as u16).to_le_bytes());
+        out.push(self.quality as u8);
+        out.push(self.encoding as u8);
+        out.extend_from_slice(&self.degree.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&self.segment_start_jd.to_le_bytes());
+        out.extend_from_slice(&self.segment_end_jd.to_le_bytes());
+        out.extend_from_slice(&self.granule_days.to_le_bytes());
+        out.extend_from_slice(&self.byte_offset.to_le_bytes());
+        out.extend_from_slice(&self.byte_len.to_le_bytes());
+        out.extend_from_slice(&self.granule_count.to_le_bytes());
+        out.extend_from_slice(&[0u8; 12]);
+    }
+
+    /// Parses and validates an entry against a file of `file_len` bytes.
+    pub(crate) fn decode(b: &[u8], file_len: usize) -> Result<Self, EphError> {
+        let body = Body::from_id(rd_u16(b, 0)).ok_or(EphError::CorruptArchive("unknown body id"))?;
+        let quality = quality_from_u8(b[2]).ok_or(EphError::CorruptArchive("unknown quality flag"))?;
+        let encoding = Encoding::from_u8(b[3]).ok_or(EphError::CorruptArchive("unknown encoding"))?;
+        let degree = rd_u16(b, 4);
+        let entry = Self {
+            body,
+            quality,
+            encoding,
+            degree,
+            segment_start_jd: rd_f64(b, 8),
+            segment_end_jd: rd_f64(b, 16),
+            granule_days: rd_f64(b, 24),
+            byte_offset: rd_u64(b, 32),
+            byte_len: rd_u64(b, 40),
+            granule_count: rd_u32(b, 48),
+        };
+        if degree > MAX_DEGREE {
+            return Err(EphError::CorruptArchive("segment degree exceeds MAX_DEGREE"));
+        }
+        if !(entry.segment_start_jd.is_finite()
+            && entry.segment_end_jd.is_finite()
+            && entry.segment_start_jd < entry.segment_end_jd)
+        {
+            return Err(EphError::CorruptArchive("invalid segment time range"));
+        }
+        if !(entry.granule_days.is_finite() && entry.granule_days > 0.0) {
+            return Err(EphError::CorruptArchive("invalid granule length"));
+        }
+        let need = Self::required_granules(entry.segment_start_jd, entry.segment_end_jd, entry.granule_days);
+        if entry.granule_count == 0 || f64::from(entry.granule_count) < need {
+            return Err(EphError::CorruptArchive("granule count does not cover segment"));
+        }
+        let expect_len = (entry.granule_count as u64)
+            .checked_mul(encoding.granule_len(degree) as u64)
+            .ok_or(EphError::CorruptArchive("segment size overflow"))?;
+        if entry.byte_len != expect_len {
+            return Err(EphError::CorruptArchive("segment byte length mismatch"));
+        }
+        let end = entry
+            .byte_offset
+            .checked_add(entry.byte_len)
+            .ok_or(EphError::CorruptArchive("segment offset overflow"))?;
+        if entry.byte_offset < HEADER_LEN as u64 || end > file_len as u64 {
+            return Err(EphError::CorruptArchive("segment payload out of bounds"));
+        }
+        Ok(entry)
+    }
+}
+
+// ── Little-endian readers (callers guarantee bounds) ─────────────────────────
+
+#[inline]
+pub(crate) fn rd_u16(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+#[inline]
+pub(crate) fn rd_u32(b: &[u8], at: usize) -> u32 {
+    let mut a = [0u8; 4];
+    a.copy_from_slice(&b[at..at + 4]);
+    u32::from_le_bytes(a)
+}
+
+#[inline]
+pub(crate) fn rd_i32(b: &[u8], at: usize) -> i32 {
+    let mut a = [0u8; 4];
+    a.copy_from_slice(&b[at..at + 4]);
+    i32::from_le_bytes(a)
+}
+
+#[inline]
+pub(crate) fn rd_f32(b: &[u8], at: usize) -> f32 {
+    f32::from_bits(rd_u32(b, at))
+}
+
+#[inline]
+pub(crate) fn rd_u64(b: &[u8], at: usize) -> u64 {
+    let mut a = [0u8; 8];
+    a.copy_from_slice(&b[at..at + 8]);
+    u64::from_le_bytes(a)
+}
+
+#[inline]
+pub(crate) fn rd_f64(b: &[u8], at: usize) -> f64 {
+    f64::from_bits(rd_u64(b, at))
+}
