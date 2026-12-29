@@ -77,18 +77,54 @@ pub struct SegmentEntry {
 }
 
 impl SegmentEntry {
+    /// Largest granule count accepted by the on-disk `u32` field (one integer of headroom is
+    /// kept for the bounded coverage adjustment).
+    pub(crate) const MAX_GRANULES: u32 = u32::MAX - 1;
+
     /// Number of granules needed to cover `[start, end]` with `granule_days`.
     ///
     /// Guarantees exact coverage `n · g >= end − start` (no tolerance is subtracted before
     /// `ceil`, so the tail of the last granule never leaves sub-millisecond gaps uncovered).
-    pub(crate) fn required_granules(start: f64, end: f64, granule_days: f64) -> f64 {
-        let span = end - start;
-        let mut n = (span / granule_days).ceil().max(1.0);
-        // Guard against the quotient rounding down across an integer.
-        while n * granule_days < span {
-            n += 1.0;
+    ///
+    /// Always terminates: the quotient is validated (`granule_days > 0`, finite ratio not
+    /// above `u32::MAX − 1`) before any integer arithmetic, and at most two unit adjustments
+    /// are applied on top of `ceil(ratio)` to absorb floating-point rounding of the quotient.
+    /// A ratio beyond `f64` integer precision can therefore never spin a `n += 1` loop.
+    pub(crate) fn required_granules(
+        start: f64,
+        end: f64,
+        granule_days: f64,
+    ) -> Result<u32, EphError> {
+        if !(granule_days.is_finite() && granule_days > 0.0) {
+            return Err(EphError::InvalidArgument(
+                "granule_days must be finite and positive",
+            ));
         }
-        n
+        let span = end - start;
+        if !span.is_finite() || span <= 0.0 {
+            return Err(EphError::InvalidArgument("segment span must be finite and positive"));
+        }
+        let ratio = span / granule_days;
+        if !ratio.is_finite() || ratio > f64::from(Self::MAX_GRANULES) {
+            return Err(EphError::InvalidArgument(
+                "segment needs more granules than the u32 layout allows",
+            ));
+        }
+        // `ratio <= u32::MAX - 1`, so the cast is exact and cannot saturate.
+        let mut n = (ratio.ceil() as u32).max(1);
+        // Bounded correction against the quotient rounding down across an integer.
+        for _ in 0..2 {
+            if Self::covers_span(f64::from(n), start, end, granule_days) {
+                break;
+            }
+            n = n.saturating_add(1);
+        }
+        if !Self::covers_span(f64::from(n), start, end, granule_days) {
+            return Err(EphError::InvalidArgument(
+                "granule count cannot cover segment span exactly",
+            ));
+        }
+        Ok(n)
     }
 
     /// True if `count` granules of `granule_days` cover `[start, end]` exactly.
@@ -151,9 +187,10 @@ impl SegmentEntry {
             entry.segment_start_jd,
             entry.segment_end_jd,
             entry.granule_days,
-        );
+        )
+        .map_err(|_| EphError::CorruptArchive("granule count does not cover segment"))?;
         if entry.granule_count == 0
-            || f64::from(entry.granule_count) < need
+            || entry.granule_count < need
             || !Self::covers_span(
                 f64::from(entry.granule_count),
                 entry.segment_start_jd,
@@ -229,14 +266,14 @@ mod tests {
         // Old rule `ceil(ratio - 1e-9)` left the last ~1e-9 granule uncovered.
         let (start, g) = (2_451_545.0, 32.0);
         let end = start + 10.0 * g + 1e-7; // ~8.6 ms past 10 granules
-        let n = SegmentEntry::required_granules(start, end, g);
-        assert_eq!(n, 11.0);
-        assert!(SegmentEntry::covers_span(n, start, end, g));
+        let n = SegmentEntry::required_granules(start, end, g).unwrap();
+        assert_eq!(n, 11);
+        assert!(SegmentEntry::covers_span(f64::from(n), start, end, g));
         assert!(!SegmentEntry::covers_span(10.0, start, end, g));
 
         // Exact multiples do not gain a spurious extra granule.
-        assert_eq!(SegmentEntry::required_granules(0.0, 320.0, 32.0), 10.0);
-        assert_eq!(SegmentEntry::required_granules(0.0, 1.0, 4.0), 1.0);
+        assert_eq!(SegmentEntry::required_granules(0.0, 320.0, 32.0).unwrap(), 10);
+        assert_eq!(SegmentEntry::required_granules(0.0, 1.0, 4.0).unwrap(), 1);
 
         // Quotients that round near an integer still cover the span.
         for (s, e, g) in [
@@ -244,8 +281,46 @@ mod tests {
             (0.0, 0.7, 0.1),
             (2_451_545.0, 2_451_545.9, 0.3),
         ] {
-            let n = SegmentEntry::required_granules(s, e, g);
-            assert!(SegmentEntry::covers_span(n, s, e, g), "{s} {e} {g} -> {n}");
+            let n = SegmentEntry::required_granules(s, e, g).unwrap();
+            assert!(
+                SegmentEntry::covers_span(f64::from(n), s, e, g),
+                "{s} {e} {g} -> {n}"
+            );
         }
+    }
+
+    #[test]
+    fn required_granules_one_nanoday_past_boundary() {
+        // 1e-9 day (~86 µs) beyond 100 granules: needs exactly one more granule.
+        let (start, g) = (2_451_545.0, 1.0);
+        let end = start + 100.0 * g + 1e-9;
+        let n = SegmentEntry::required_granules(start, end, g).unwrap();
+        assert!(SegmentEntry::covers_span(f64::from(n), start, end, g));
+        assert_eq!(n, 101);
+        // Same on a deep-time segment (−4000 BCE scale JD) with a long span.
+        let (start, end) = (-740_000.0, -740_000.0 + 3_000_000.0 + 1e-9);
+        let n = SegmentEntry::required_granules(start, end, 1.0).unwrap();
+        assert!(SegmentEntry::covers_span(f64::from(n), start, end, 1.0));
+    }
+
+    #[test]
+    fn required_granules_rejects_huge_ratio_immediately() {
+        // span / 1e-18 ≈ 1e18: far beyond u32 and f64 integer precision -> error, no loop.
+        assert!(SegmentEntry::required_granules(2_451_545.0, 2_451_546.0, 1e-18).is_err());
+        // Exactly above the u32 budget.
+        assert!(SegmentEntry::required_granules(0.0, f64::from(u32::MAX), 1.0).is_err());
+        assert!(SegmentEntry::required_granules(0.0, 0.0, 1.0).is_err());
+        assert!(SegmentEntry::required_granules(1.0, 0.0, 1.0).is_err());
+        // Invalid granule lengths.
+        for g in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(SegmentEntry::required_granules(0.0, 1.0, g).is_err(), "{g}");
+        }
+        assert!(SegmentEntry::required_granules(0.0, f64::INFINITY, 1.0).is_err());
+        // Largest accepted count still succeeds.
+        let max = f64::from(SegmentEntry::MAX_GRANULES);
+        assert_eq!(
+            SegmentEntry::required_granules(0.0, max, 1.0).unwrap(),
+            SegmentEntry::MAX_GRANULES
+        );
     }
 }

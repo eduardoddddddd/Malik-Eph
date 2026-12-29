@@ -77,7 +77,8 @@ fn osculating_lilith_stays_near_mean_apogee() {
         assert!(d.abs() < 35.0);
         // Apogee lies on the inclined lunar orbit: |β| ≤ i ≈ 5.3°.
         assert!(osc.lat_deg.abs() < 5.4);
-        assert!((mean.lon_speed_deg_per_day - 0.111_40).abs() < 2e-4);
+        // Ecliptic projection modulates d(omega)/dt by [cos(i), 1/cos(i)] (~±0.00067°/day around 0.11140°/day).
+        assert!((mean.lon_speed_deg_per_day - 0.111_40).abs() < 8e-4);
         let km = osc.distance_au * malik_eph_core::AU_METERS / 1000.0;
         assert!((395_000.0..420_000.0).contains(&km), "{km}");
     }

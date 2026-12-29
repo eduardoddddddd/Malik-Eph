@@ -33,6 +33,19 @@ pub trait EphemerisSource {
     fn emrat(&self) -> f64 {
         EMRAT_DE441
     }
+
+    /// State of `body` plus the `EMRAT` of the data set that actually produced it.
+    ///
+    /// Multi-pack sources must override this so the Earth/Moon split never mixes the mass
+    /// ratio of one integration with the lunar vector of another.
+    fn state_with_emrat(
+        &self,
+        body: Body,
+        jd_tdb: JulianDate,
+    ) -> Result<(StateVector, QualityFlag, f64), EphError> {
+        let (s, q) = self.state(body, jd_tdb)?;
+        Ok((s, q, self.emrat()))
+    }
 }
 
 impl EphemerisSource for MephReader<'_> {
@@ -61,6 +74,14 @@ impl EphemerisSource for EphemerisArchive<'_> {
     fn emrat(&self) -> f64 {
         self.packs().first().map_or(EMRAT_DE441, |p| p.emrat())
     }
+
+    fn state_with_emrat(
+        &self,
+        body: Body,
+        jd_tdb: JulianDate,
+    ) -> Result<(StateVector, QualityFlag, f64), EphError> {
+        EphemerisArchive::state_with_emrat(self, body, jd_tdb)
+    }
 }
 
 impl<S: EphemerisSource + ?Sized> EphemerisSource for &S {
@@ -75,17 +96,28 @@ impl<S: EphemerisSource + ?Sized> EphemerisSource for &S {
     fn emrat(&self) -> f64 {
         (**self).emrat()
     }
+
+    fn state_with_emrat(
+        &self,
+        body: Body,
+        jd_tdb: JulianDate,
+    ) -> Result<(StateVector, QualityFlag, f64), EphError> {
+        (**self).state_with_emrat(body, jd_tdb)
+    }
 }
 
 /// Barycentric Earth state from the EMB and the geocentric Moon:
 /// `r_E = r_EMB − r_Moon / (1 + emrat)` (same for velocity and acceleration).
+///
+/// `emrat` is the one of the pack that served the geocentric Moon
+/// ([`EphemerisSource::state_with_emrat`]), never a constant from another pack of a cascade.
 pub fn earth_barycentric<S: EphemerisSource + ?Sized>(
     src: &S,
     jd_tdb: JulianDate,
 ) -> Result<(StateVector, QualityFlag), EphError> {
     let (emb, q1) = src.state(Body::EarthMoonBarycenter, jd_tdb)?;
-    let (moon, q2) = src.state(Body::Moon, jd_tdb)?;
-    let k = 1.0 / (1.0 + src.emrat());
+    let (moon, q2, emrat) = src.state_with_emrat(Body::Moon, jd_tdb)?;
+    let k = 1.0 / (1.0 + emrat);
     Ok((
         StateVector {
             pos: emb.pos - moon.pos * k,
@@ -105,8 +137,8 @@ pub fn body_barycentric<S: EphemerisSource + ?Sized>(
     match body {
         Body::Moon => {
             let (emb, q1) = src.state(Body::EarthMoonBarycenter, jd_tdb)?;
-            let (moon, q2) = src.state(Body::Moon, jd_tdb)?;
-            let k = src.emrat() / (1.0 + src.emrat());
+            let (moon, q2, emrat) = src.state_with_emrat(Body::Moon, jd_tdb)?;
+            let k = emrat / (1.0 + emrat);
             Ok((
                 StateVector {
                     pos: emb.pos + moon.pos * k,
@@ -139,6 +171,14 @@ pub(crate) fn worst(a: QualityFlag, b: QualityFlag) -> QualityFlag {
 /// - `e`: heliocentric (Sun -> observer) vector.
 ///
 /// Returns the deflected vector with the same length as `p`.
+///
+/// **Inside the solar disk** (superior conjunction / *cazimi*: the observer -> body ray passes
+/// the Sun's centre at impact parameter `b < R_☉`, `R_☉ = SUN_RADIUS_M / AU_METERS`,
+/// ≈ 959.63″ seen from 1 AU) the point-mass formula diverges as `1/b`. The deflection is then
+/// regularized continuously: its magnitude is the limb value (`b = R_☉`, ≈ 1.751″ from 1 AU)
+/// scaled by `(b / R_☉)²`, so it is continuous at the limb and goes smoothly to `0` at the
+/// centre. The old hard cut (`1 + q̂·ê < 1e-10 -> no deflection`) jumped by up to ~573″ and
+/// produced spurious ~796°/day speeds at cazimi.
 pub fn solar_light_deflection(p: Vec3, q: Vec3, e: Vec3) -> Vec3 {
     let pmag = p.norm();
     let emag = e.norm();
@@ -151,14 +191,26 @@ pub fn solar_light_deflection(p: Vec3, q: Vec3, e: Vec3) -> Vec3 {
     let qh = q * (1.0 / qmag);
     let pdotq = ph.dot(qh);
     let edotp = eh.dot(ph);
-    let qdote = qh.dot(eh);
-    // Body (almost) exactly behind the Sun: formula singular, deflection undefined.
-    let fac2 = 1.0 + qdote;
-    if fac2.abs() < 1e-10 {
+    // `1 + q̂·ê = |q̂ + ê|² / 2`, free of cancellation when q̂ ≈ −ê (body behind the Sun).
+    let fac2 = 0.5 * (qh + eh).norm_sq();
+    if fac2 == 0.0 {
+        // Exactly collinear behind the centre of the Sun: regularized deflection is zero.
         return p;
     }
     let fac1 = TWO_GM_SUN_OVER_C2_AU / emag;
-    let d = ph + (eh * pdotq - qh * edotp) * (fac1 / fac2);
+    let mut delta = (eh * pdotq - qh * edotp) * (fac1 / fac2);
+
+    // Impact parameter of the ray (observer at Sun + e, direction p̂) and whether the point
+    // of closest approach lies between observer and body (ray actually crosses the Sun).
+    let r_sun = malik_eph_core::SUN_RADIUS_M / malik_eph_core::AU_METERS;
+    let b = e.cross(ph).norm();
+    let t_closest = -e.dot(ph);
+    if b < r_sun && t_closest > 0.0 && t_closest < pmag {
+        // Point-mass deflection ∝ 1/b near the Sun: limb value = δ(b)·(b/R), then ·(b/R)².
+        let s = b / r_sun;
+        delta = delta * (s * s * s);
+    }
+    let d = ph + delta;
     d.normalized() * pmag
 }
 
@@ -323,9 +375,57 @@ mod tests {
         let rs = malik_eph_core::SUN_RADIUS_M / malik_eph_core::AU_METERS;
         let e = Vec3::new(-1.0, 0.0, 0.0); // Sun -> observer
         let p = Vec3::new(1.0e6, rs * 1.0e6, 0.0); // very distant source just past the limb
-        let q = p - e;
+        let q = p + e; // Sun -> body = (Sun -> observer) + (observer -> body)
         let d = solar_light_deflection(p, q, e);
         let ang = (d.normalized().y.atan2(d.normalized().x) - p.y.atan2(p.x)).to_degrees() * 3600.0;
         assert!((ang - 1.75).abs() < 0.02, "{ang}");
+    }
+
+    /// Signed deflection (arcsec, away from the Sun > 0) of a source at distance `dist` AU
+    /// beyond an observer at 1 AU, seen at impact parameter `b_over_r` solar radii.
+    fn deflection_arcsec(b_over_r: f64, dist: f64) -> f64 {
+        let rs = malik_eph_core::SUN_RADIUS_M / malik_eph_core::AU_METERS;
+        let e = Vec3::new(-1.0, 0.0, 0.0);
+        // Direction with impact parameter b from the Sun (sin θ = b / |e|).
+        let th = (b_over_r * rs).asin();
+        let p = Vec3::new(th.cos(), th.sin(), 0.0) * dist;
+        let d = solar_light_deflection(p, p + e, e).normalized();
+        (d.y.atan2(d.x) - th).to_degrees() * 3600.0
+    }
+
+    #[test]
+    fn deflection_is_continuous_through_the_solar_disk() {
+        for dist in [1.0e6, 2.0, 6.0] {
+            // Finite source distance: observed limb deflection ≈ 1.751″ · D_ls / D_s.
+            let limb = deflection_arcsec(1.0, dist);
+            let expect = 1.751 * (dist - 1.0) / dist;
+            assert!((limb - expect).abs() < 0.01, "limb {limb} at {dist}");
+            // Just outside / inside the limb agree (no 573″ cliff).
+            let out = deflection_arcsec(1.0 + 1e-9, dist);
+            let inn = deflection_arcsec(1.0 - 1e-9, dist);
+            assert!((out - inn).abs() < 1e-6, "{out} vs {inn}");
+            // Inside: limb · (b/R)², vanishing at the centre.
+            for k in [0.0, 1e-6, 0.1, 0.5, 0.9] {
+                let a = deflection_arcsec(k, dist);
+                assert!((a - limb * k * k).abs() < 1e-3 * limb + 1e-12, "b={k}: {a}");
+            }
+            // Smooth scan across the disk: no step bigger than the regular slope allows.
+            let mut prev = deflection_arcsec(0.0, dist);
+            for i in 1..=4000 {
+                let a = deflection_arcsec(f64::from(i) * 5e-4, dist);
+                assert!(a.is_finite() && (a - prev).abs() < 5e-3, "step at {i}: {prev} -> {a}");
+                prev = a;
+            }
+        }
+    }
+
+    #[test]
+    fn body_in_front_of_sun_is_not_regularized() {
+        // Inferior conjunction (body between observer and Sun): ray never reaches the Sun.
+        let rs = malik_eph_core::SUN_RADIUS_M / malik_eph_core::AU_METERS;
+        let e = Vec3::new(-1.0, 0.0, 0.0);
+        let p = Vec3::new(0.3, 0.3 * 0.5 * rs, 0.0);
+        let d = solar_light_deflection(p, p + e, e);
+        assert!(d.x.is_finite() && (d.norm() - p.norm()).abs() < 1e-15);
     }
 }

@@ -49,14 +49,51 @@ pub fn crate_ready() -> bool {
 
 // ── Degree trigonometry ─────────────────────────────────────────────────────
 
+/// `(sin x, cos x)` for `x` in degrees with exact quadrant reduction.
+///
+/// `x mod 360` is exact (IEEE `fmod`), the residual to the nearest multiple of 90° is exact
+/// (Sterbenz), and only that residual (`|d| <= 45°`) goes through `to_radians`. Cardinal
+/// angles (`0°, 90°, 180°, 270°, 360°, …`) therefore give exactly `0` / `±1`: `sin 360°` is
+/// `+0.0`, not `−2.4e-16` (which used to push an exact `0°` Ascendant to `359.99999999999494°`
+/// and shift all twelve Whole Sign houses by 30°).
+#[inline]
+fn sincosd(x: f64) -> (f64, f64) {
+    let mut r = x % 360.0;
+    if r < 0.0 {
+        r += 360.0;
+    }
+    let q = (r / 90.0).round();
+    let d = r - 90.0 * q;
+    let (s, c) = d.to_radians().sin_cos();
+    // `+ 0.0` normalizes a negated `0.0` into `+0.0` (keeps `atan2` on the positive branch).
+    match (q as i64).rem_euclid(4) {
+        0 => (s + 0.0, c + 0.0),
+        1 => (c + 0.0, -s + 0.0),
+        2 => (-s + 0.0, -c + 0.0),
+        _ => (-c + 0.0, s + 0.0),
+    }
+}
+
 #[inline]
 fn sind(x: f64) -> f64 {
-    x.to_radians().sin()
+    sincosd(x).0
 }
 
 #[inline]
 fn cosd(x: f64) -> f64 {
-    x.to_radians().cos()
+    sincosd(x).1
+}
+
+/// `cos(a + b)` (degrees) without the catastrophic cancellation of `cos a cos b − sin a sin b`
+/// near `a + b ≈ 90°`: the rounding error of the sum is recovered exactly (Knuth TwoSum) and
+/// applied to first order.
+#[inline]
+fn cos_sum_deg(a: f64, b: f64) -> f64 {
+    let s = a + b;
+    let bb = s - a;
+    let err = (a - (s - bb)) + (b - bb);
+    let (ss, cs) = sincosd(s);
+    cs - ss * err.to_radians()
 }
 
 #[inline]
@@ -147,23 +184,52 @@ fn snap_full_turn(x: f64) -> f64 {
     }
 }
 
+/// Cancellation-free building blocks of the Ascendant and its derivative, `θ = ARMC`:
+///
+/// - `y   = cos φ · cos θ`,
+/// - `w   = cos φ · sin θ · cos ε + sin φ · sin ε` (the ascendant uses `x = −w`),
+/// - `num = cos φ · cos ε + sin φ · sin ε · sin θ` (east/west discriminant and rate numerator).
+///
+/// Near the polar circle (`tan φ · tan ε ≈ 1`, i.e. `φ ± ε ≈ ±90°`) at `sin θ ≈ ∓1` both `w` and
+/// `num` are differences of two nearly equal products. With `k = 1 ± sin θ = 2 cos²((θ ∓ 90°)/2)`
+/// (half-angle identity, exactly representable as a square, never a difference) they become
+///
+/// - `sin θ < 0`: `w = cos φ cos ε · k − cos(φ + ε)`, `num = cos(φ + ε) + sin φ sin ε · k`,
+/// - `sin θ ≥ 0`: `w = cos(φ − ε) − cos φ cos ε · k`, `num = cos(φ − ε) − sin φ sin ε · k`,
+///
+/// with `cos(φ ± ε)` evaluated directly from the (TwoSum-corrected) angle sum.
+fn asc_terms(armc_deg: f64, geolat_deg: f64, eps_deg: f64) -> (f64, f64, f64) {
+    let (st, ct) = sincosd(armc_deg);
+    let (sp, cp) = sincosd(geolat_deg);
+    let (se, ce) = sincosd(eps_deg);
+    let y = cp * ct;
+    if st < 0.0 {
+        let h = cosd(0.5 * (armc_deg - 90.0));
+        let k = 2.0 * h * h; // 1 + sin θ
+        let c0 = cos_sum_deg(geolat_deg, eps_deg);
+        (y, cp * ce * k - c0, c0 + sp * se * k)
+    } else {
+        let h = cosd(0.5 * (armc_deg + 90.0));
+        let k = 2.0 * h * h; // 1 − sin θ
+        let c0 = cos_sum_deg(geolat_deg, -eps_deg);
+        (y, c0 - cp * ce * k, c0 - sp * se * k)
+    }
+}
+
 /// Ascendant plus a flag telling whether the exact polar-circle singularity was hit.
 ///
 /// At `|φ| = 90° − ε` with `ARMC = 270°` (North) or `90°` (South) the ecliptic coincides with
 /// the horizon and `atan2(0, 0)` is undefined; the deterministic value returned there is the
 /// horizon's east point `ARMC + 90°` (which then lies on the ecliptic).
 fn ascendant_checked(armc_deg: f64, geolat_deg: f64, eps_deg: f64) -> (f64, bool) {
-    let oa = armc_deg + 90.0;
-    let cp = cosd(geolat_deg);
-    let y = sind(oa) * cp;
-    let x = cosd(oa) * cosd(eps_deg) * cp - sind(geolat_deg) * sind(eps_deg);
+    let (y, w, east) = asc_terms(armc_deg, geolat_deg, eps_deg);
+    let x = -w;
     if y.hypot(x) < ASC_SINGULAR_NORM {
-        return (snap_full_turn(wrap_deg_360(oa)), true);
+        return (snap_full_turn(wrap_deg_360(armc_deg + 90.0)), true);
     }
     let asc = wrap_deg_360(atan2d(y, x));
     // Sign of (ecliptic direction · east point) for the classical solution:
     // cos ε · cos φ + sin φ · sin ε · sin ARMC. Negative => western intersection, flip it.
-    let east = cosd(eps_deg) * cp + sind(geolat_deg) * sind(eps_deg) * sind(armc_deg);
     let asc = if east < 0.0 {
         wrap_deg_360(asc + 180.0)
     } else {
@@ -188,17 +254,16 @@ pub fn ascendant_deg(armc_deg: f64, geolat_deg: f64, true_obliquity_deg: f64) ->
 /// stays finite at `|φ| = 90°`. The east/west branch flip of the ascendant adds a constant 180°,
 /// so this derivative holds inside each regular branch (no spurious 180°/dt jump).
 /// At the polar-circle singularity (0/0) the limit along `θ` is returned: `cos ε / 2`.
+///
+/// Numerator and denominator come from [`asc_terms`], free of the catastrophic cancellation that
+/// `cos φ cos ε − sin φ sin ε` suffers near `tan φ · tan ε ≈ 1`.
 fn ascendant_rate(armc_deg: f64, geolat_deg: f64, eps_deg: f64) -> f64 {
-    let (st, ct) = (sind(armc_deg), cosd(armc_deg));
-    let (sp, cp) = (sind(geolat_deg), cosd(geolat_deg));
-    let (se, ce) = (sind(eps_deg), cosd(eps_deg));
-    let y = cp * ct;
-    let x = cp * st * ce + sp * se;
-    let den = y * y + x * x;
-    if den.sqrt() < ASC_SINGULAR_NORM {
-        return 0.5 * ce;
+    let (y, w, num) = asc_terms(armc_deg, geolat_deg, eps_deg);
+    let den = y * y + w * w;
+    if y.hypot(w) < ASC_SINGULAR_NORM {
+        return 0.5 * cosd(eps_deg);
     }
-    cp * (cp * ce + sp * se * st) / den
+    cosd(geolat_deg) * num / den
 }
 
 /// Exact derivative `dλ_MC / dARMC` (dimensionless).

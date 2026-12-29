@@ -12,19 +12,15 @@ use malik_eph_time::tt_to_tdb;
 use crate::apparent::EphemerisSource;
 use crate::frames::{centuries_tt, FrameOfDate};
 
-/// `GM_Earth + GM_Moon` in `AU^3/day^2` (NASA JPL DE440 header constant `GMB`).
-pub const GM_EARTH_MOON_AU3_PER_DAY2: f64 = 0.899_701_139_019_987e-9;
+/// `GM_Earth + GM_Moon` in `AU^3/day^2`: NASA JPL DE440 / DE441 header constant `GMB`
+/// (`0.899701139294734660E-09`, identical in both ephemerides).
+pub const GM_EARTH_MOON_AU3_PER_DAY2: f64 = 8.997_011_392_947_347e-10;
 
 /// Mean Earth-Moon distance (semi-major axis of the mean orbit), 384 399 km, in AU.
 pub const MOON_MEAN_DISTANCE_AU: f64 = 384_399_000.0 / AU_METERS;
 
 /// Mean eccentricity of the lunar orbit.
 pub const MOON_MEAN_ECCENTRICITY: f64 = 0.054_9;
-
-#[inline]
-fn poly(t: f64, c: &[f64]) -> f64 {
-    c.iter().rev().fold(0.0, |acc, &k| acc * t + k)
-}
 
 /// True if `body` is an analytical / osculating lunar orbital point handled by this module.
 #[inline]
@@ -35,57 +31,54 @@ pub fn is_lunar_point(body: Body) -> bool {
     )
 }
 
-/// Mean longitude of the lunar ascending node `Ω` (deg, mean equinox of date), Simon et al. 1994.
-pub fn mean_node_longitude_deg(jd_tt: JulianDate) -> f64 {
-    let t = centuries_tt(jd_tt);
-    let arcsec = poly(
-        t,
-        &[
-            450_160.398_036,
-            -6_962_890.543_1,
-            7.472_2,
-            0.007_702,
-            -0.000_059_39,
-        ],
-    );
-    wrap_deg_360(arcsec / 3600.0)
+/// Mean inclination of the lunar orbit to the ecliptic (degrees).
+pub const MOON_MEAN_INCLINATION_DEG: f64 = 5.145_396_4;
+
+/// Horner evaluation of an angle in arcseconds and its derivative, returned in
+/// degrees and degrees per TT day.
+fn angle_rate(t: f64, coefficients: &[f64]) -> (f64, f64) {
+    let (a, da) = coefficients.iter().rev().fold((0.0, 0.0), |(a, da), &k| {
+        (a * t + k, da * t + a)
+    });
+    (wrap_deg_360(a / 3600.0), da / (3600.0 * malik_eph_core::DAYS_PER_JULIAN_CENTURY))
 }
 
-/// Mean longitude of the lunar apogee (deg, mean equinox of date): `ϖ + 180°` with
-/// `ϖ = L − l = F + Ω − l` (Simon et al. 1994 Delaunay arguments).
+/// Mean ascending node Ω and its rate (deg, deg/day, mean equinox of date).
+pub fn mean_node_with_rate(jd_tt: JulianDate) -> (f64, f64) {
+    angle_rate(centuries_tt(jd_tt), &[
+        450_160.398_036, -6_962_890.543_1, 7.472_2, 0.007_702, -0.000_059_39,
+    ])
+}
+
+/// Mean longitude of the lunar ascending node Ω (deg, mean equinox of date).
+pub fn mean_node_longitude_deg(jd_tt: JulianDate) -> f64 {
+    mean_node_with_rate(jd_tt).0
+}
+
+// Argument of apogee ω = F − l + 180° (Simon et al. 1994). Subtract the
+// coefficients first to avoid subtracting two large lunar angles at distant epochs.
+fn apogee_argument(jd_tt: JulianDate) -> (f64, f64) {
+    angle_rate(centuries_tt(jd_tt), &[
+        497_911.277_196, 21_611_339.630_0, -44.630_4, -0.052_672, 0.000_248_87,
+    ])
+}
+
+/// Conventional unprojected mean longitude Ω + ω (deg, mean equinox of date).
+/// For the ecliptic longitude used by MeanLilith see [mean_lilith_with_rate].
 pub fn mean_apogee_longitude_deg(jd_tt: JulianDate) -> f64 {
-    let t = centuries_tt(jd_tt);
-    let l = poly(
-        t,
-        &[
-            485_868.249_036,
-            1_717_915_923.217_8,
-            31.879_2,
-            0.051_635,
-            -0.000_244_70,
-        ],
-    );
-    let f = poly(
-        t,
-        &[
-            335_779.526_232,
-            1_739_527_262.847_8,
-            -12.751_2,
-            -0.001_037,
-            0.000_004_17,
-        ],
-    );
-    let om = poly(
-        t,
-        &[
-            450_160.398_036,
-            -6_962_890.543_1,
-            7.472_2,
-            0.007_702,
-            -0.000_059_39,
-        ],
-    );
-    wrap_deg_360((f + om - l) / 3600.0 + 180.0)
+    wrap_deg_360(mean_node_longitude_deg(jd_tt) + apogee_argument(jd_tt).0)
+}
+
+/// Ecliptic projection of the mean lunar apogee and its analytical rate (deg, deg/day,
+/// mean equinox of date). MeanLilith uses Ω + atan2(cos i sin ω, cos ω), differing
+/// from [mean_apogee_longitude_deg] by up to about 6.9 arcminutes. Latitude is zero.
+pub fn mean_lilith_with_rate(jd_tt: JulianDate) -> (f64, f64) {
+    let (node, node_rate) = mean_node_with_rate(jd_tt);
+    let (arg, arg_rate) = apogee_argument(jd_tt);
+    let (s, x) = arg.to_radians().sin_cos();
+    let ci = MOON_MEAN_INCLINATION_DEG.to_radians().cos();
+    let y = ci * s;
+    (wrap_deg_360(node + y.atan2(x).to_degrees()), node_rate + arg_rate * ci / (x*x + y*y))
 }
 
 /// Geometric geocentric lunar state `(r, v)` rotated to the true ecliptic and equinox of date.
@@ -156,7 +149,7 @@ pub fn lunar_point_ecliptic<S: EphemerisSource + ?Sized>(
         )),
         Body::MeanLilith => Ok((
             on_ecliptic(
-                mean_apogee_longitude_deg(jd_tt) + dpsi_deg,
+                mean_lilith_with_rate(jd_tt).0 + dpsi_deg,
                 MOON_MEAN_DISTANCE_AU * (1.0 + MOON_MEAN_ECCENTRICITY),
             ),
             QualityFlag::Analytical,

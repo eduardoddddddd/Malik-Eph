@@ -253,8 +253,10 @@ fn multi_pack_cascade() {
         Encoding::Float64,
     );
 
-    // Historic pack: wider Mars range plus a Ceres segment, two segments in one file.
-    let mut w = MephWriter::new(EMRAT_DE441);
+    // Historic pack: wider Mars range plus a Ceres segment, two segments in one file, built
+    // from an integration with a different Earth/Moon mass ratio.
+    const EMRAT_HISTORIC: f64 = 81.300_7;
+    let mut w = MephWriter::new(EMRAT_HISTORIC);
     let hs = JD_J2000 - 400.0;
     let he = JD_J2000 + 400.0;
     let mars = fit_chebyshev_segment(
@@ -298,6 +300,19 @@ fn multi_pack_cascade() {
     assert_eq!(q, QualityFlag::NumericalIntegration);
     assert!(max_err(sv.pos, historic_orbit.state(jd).0) < 1e-10);
     assert_eq!(arch.resolve(Body::Mars, JulianDate::from_f64(jd)), Some(1));
+
+    // EMRAT follows the pack that served the request.
+    let (_, _, em) = arch
+        .state_with_emrat(Body::Mars, JulianDate::from_f64(JD_J2000 + 10.25))
+        .unwrap();
+    assert_eq!(em, EMRAT_DE441);
+    let (sv2, q2, em) = arch.state_with_emrat(Body::Mars, JulianDate::from_f64(jd)).unwrap();
+    assert_eq!(em, EMRAT_HISTORIC);
+    assert_eq!(q2, q);
+    assert_eq!(max_err(sv2.pos, sv.pos), 0.0);
+    assert!(arch
+        .state_with_emrat(Body::Pluto, JulianDate::from_f64(JD_J2000))
+        .is_err());
 
     // Body only in the historic pack.
     let (_, q) = arch

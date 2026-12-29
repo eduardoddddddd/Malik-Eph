@@ -114,6 +114,90 @@ pub fn precession_matrix(jd_tt: JulianDate) -> Mat3 {
         .mul_mat(Mat3::rot_x(OBLIQUITY_J2000_RAD))
 }
 
+/// Below this `|T|` (Julian centuries from J2000.0, TT) the IAU 2006 P03 precession is used
+/// unchanged.
+pub const LTP_BLEND_START_CENTURIES: f64 = 4.0;
+/// From this `|T|` onwards the Vondrák et al. (2011) long-term precession is used unchanged.
+pub const LTP_BLEND_END_CENTURIES: f64 = 5.0;
+
+/// Weight of the long-term model: `0` for `|T| <= 4`, `1` for `|T| >= 5`, and a C²-continuous
+/// smootherstep (`x³(10 − 15x + 6x²)`) in between, so positions *and* speeds stay continuous.
+pub fn long_term_precession_weight(jd_tt: JulianDate) -> f64 {
+    let a = centuries_tt(jd_tt).abs();
+    let x = ((a - LTP_BLEND_START_CENTURIES)
+        / (LTP_BLEND_END_CENTURIES - LTP_BLEND_START_CENTURIES))
+        .clamp(0.0, 1.0);
+    x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
+}
+
+/// Applies the fraction `w` of the rotation taking `from` to `to` (`to = D · from`):
+/// `R(w θ, n) · from`, with axis / angle extracted from `D` (Rodrigues).
+fn partial_rotation(from: Mat3, to: Mat3, w: f64) -> Mat3 {
+    if w <= 0.0 {
+        return from;
+    }
+    if w >= 1.0 {
+        return to;
+    }
+    let d = to.mul_mat(from.transpose()).m;
+    let v = [
+        0.5 * (d[2][1] - d[1][2]),
+        0.5 * (d[0][2] - d[2][0]),
+        0.5 * (d[1][0] - d[0][1]),
+    ];
+    let s = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if s == 0.0 {
+        return from;
+    }
+    let c = 0.5 * (d[0][0] + d[1][1] + d[2][2] - 1.0);
+    let theta = s.atan2(c);
+    let n = [v[0] / s, v[1] / s, v[2] / s];
+    let k = [[0.0, -n[2], n[1]], [n[2], 0.0, -n[0]], [-n[1], n[0], 0.0]];
+    let (sw, cw) = (w * theta).sin_cos();
+    let mut r = [[0.0; 3]; 3];
+    for (i, row) in r.iter_mut().enumerate() {
+        for (j, out) in row.iter_mut().enumerate() {
+            let k2: f64 = (0..3).map(|l| k[i][l] * k[l][j]).sum();
+            *out = f64::from(u8::from(i == j)) + sw * k[i][j] + (1.0 - cw) * k2;
+        }
+    }
+    Mat3 { m: r }.mul_mat(from)
+}
+
+/// Precession matrix (mean J2000.0 -> mean equator and equinox of date) valid over
+/// −4000 .. +4000 CE and beyond: IAU 2006 P03 for `|T| <= 4` centuries, Vondrák, Capitaine &
+/// Wallace (2011) long-term precession for `|T| >= 5`, and a C² rotation blend in between.
+///
+/// At J2000 the two models agree to ~0.001 mas (they differ by < 8 mas up to `|T| = 5`, while
+/// P03 alone is off by ~81″ at −4000), so modern results are bit-identical to P03.
+pub fn precession_matrix_long_term(jd_tt: JulianDate) -> Mat3 {
+    let w = long_term_precession_weight(jd_tt);
+    if w <= 0.0 {
+        return precession_matrix(jd_tt);
+    }
+    let ltp = crate::ltp::ltp_precession_matrix(jd_tt);
+    if w >= 1.0 {
+        return ltp;
+    }
+    partial_rotation(precession_matrix(jd_tt), ltp, w)
+}
+
+/// Mean obliquity of date (rad) consistent with [`precession_matrix_long_term`]: IAU 2006 for
+/// `|T| <= 4`, the angle between the long-term equator and ecliptic poles for `|T| >= 5`,
+/// blended with the same C² weight in between.
+pub fn mean_obliquity_long_term_rad(jd_tt: JulianDate) -> f64 {
+    let w = long_term_precession_weight(jd_tt);
+    let p03 = mean_obliquity_rad(jd_tt);
+    if w <= 0.0 {
+        return p03;
+    }
+    let ltp = crate::ltp::ltp_mean_obliquity_rad(jd_tt);
+    if w >= 1.0 {
+        return ltp;
+    }
+    p03 + w * (ltp - p03)
+}
+
 /// IAU 2006 Fukushima-Williams angles `(γ̄, φ̄, ψ̄, ε_A)` in radians (frame bias included).
 pub fn fukushima_williams_angles(jd_tt: JulianDate) -> (f64, f64, f64, f64) {
     let t = centuries_tt(jd_tt);
@@ -187,12 +271,16 @@ pub struct FrameOfDate {
 
 impl FrameOfDate {
     /// Evaluates precession, nutation and obliquity at `jd_tt` (TT).
+    ///
+    /// Precession and mean obliquity are IAU 2006 P03 within ±4 centuries of J2000 and switch
+    /// smoothly to the Vondrák et al. (2011) long-term model beyond (see
+    /// [`precession_matrix_long_term`]).
     pub fn new(jd_tt: JulianDate) -> Self {
         let (dpsi, deps) = nutation_iau2000b(jd_tt);
-        let eps_a = mean_obliquity_rad(jd_tt);
+        let eps_a = mean_obliquity_long_term_rad(jd_tt);
         let eps = eps_a + deps;
         let npb = nutation_matrix(eps_a, dpsi, deps)
-            .mul_mat(precession_matrix(jd_tt))
+            .mul_mat(precession_matrix_long_term(jd_tt))
             .mul_mat(frame_bias_matrix());
         Self {
             dpsi_rad: dpsi,

@@ -22,8 +22,17 @@ pub struct ChebyshevSegment {
 
 impl ChebyshevSegment {
     /// Number of granules implied by the time range and granule length.
+    ///
+    /// Returns `0` when the range / granule length is invalid or would overflow the `u32`
+    /// on-disk layout; use [`Self::try_granule_count`] to get the reason.
     pub fn granule_count(&self) -> usize {
-        SegmentEntry::required_granules(self.start_jd, self.end_jd, self.granule_days) as usize
+        self.try_granule_count().map_or(0, |n| n as usize)
+    }
+
+    /// Number of granules implied by the time range and granule length, validated against
+    /// the `u32` layout (never loops, never saturates silently).
+    pub fn try_granule_count(&self) -> Result<u32, EphError> {
+        SegmentEntry::required_granules(self.start_jd, self.end_jd, self.granule_days)
     }
 
     /// Coefficients `[cx, cy, cz]` of granule `i`.
@@ -52,10 +61,7 @@ impl ChebyshevSegment {
         if self.degree > MAX_DEGREE {
             return Err(EphError::InvalidArgument("degree exceeds MAX_DEGREE"));
         }
-        let count = self.granule_count();
-        if count > u32::MAX as usize {
-            return Err(EphError::InvalidArgument("too many granules"));
-        }
+        let count = self.try_granule_count()? as usize;
         if self.coeffs.len() != count * 3 * (usize::from(self.degree) + 1) {
             return Err(EphError::InvalidArgument(
                 "coefficient count does not match granules/degree",
@@ -104,7 +110,7 @@ pub fn fit_chebyshev_segment<F: FnMut(f64) -> Vec3>(
             "invalid segment range or granule length",
         ));
     }
-    let count = seg.granule_count();
+    let count = seg.try_granule_count()? as usize;
     let half = 0.5 * granule_days;
     seg.coeffs.reserve(count * 3 * (usize::from(degree) + 1));
     for i in 0..count {

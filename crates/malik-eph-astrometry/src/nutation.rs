@@ -2,7 +2,9 @@
 //! luni-solar terms of the IAU 2000A series plus the fixed offset that stands in for the
 //! planetary terms, with the IAU 2006 (P03-consistent) `J2`-rate adjustment.
 //!
-//! Precision: better than 1 mas against the full IAU 2000A model over 1995-2050.
+//! IAU 2000B approximates IAU 2000A to < 1 mas in celestial pole orientation
+//! over 1995–2050 (McCarthy & Luzum 2003). This bound does not apply to
+//! individual nutation angles or to multi-millennial dates.
 
 use malik_eph_core::{JulianDate, Mat3};
 
@@ -125,24 +127,27 @@ const TERMS: [Term; 77] = [
     t!( 1, 1, 2,-2, 2;        1_290.0,        0.0,       0.0,       -556.0,      0.0,      0.0),
 ];
 
-/// Delaunay fundamental arguments `(l, l', F, D, Ω)` in radians (Simon et al. 1994, linear
+/// Delaunay fundamental arguments `(l, l', F, D, Ω)` in arcseconds and arcseconds/century (Simon et al. 1994, linear
 /// terms as adopted by IAU 2000B).
-fn delaunay_arguments_2000b(t: f64) -> [f64; 5] {
-    let f = |c0: f64, c1: f64| ((c0 + c1 * t) % TURNAS) * ARCSEC_TO_RAD;
-    [
-        f(485_868.249_036, 1_717_915_923.217_8),
-        f(1_287_104.793_05, 129_596_581.048_1),
-        f(335_779.526_232, 1_739_527_262.847_8),
-        f(1_072_260.703_69, 1_602_961_601.209_0),
-        f(450_160.398_036, -6_962_890.543_1),
-    ]
-}
+const DELAUNAY: [(f64, f64); 5] = [
+    (485_868.249_036, 1_717_915_923.217_8),
+    (1_287_104.793_05, 129_596_581.048_1),
+    (335_779.526_232, 1_739_527_262.847_8),
+    (1_072_260.703_69, 1_602_961_601.209_0),
+    (450_160.398_036, -6_962_890.543_1),
+];
 
 /// IAU 2000B nutation `(Δψ, Δε)` in radians at `jd_tt` (TT), with the IAU 2006 adjustments
 /// (`Δψ·(1 + 0.4697e-6 + f_J2)`, `Δε·(1 + f_J2)`, `f_J2 = −2.7774e-6 t`).
 pub fn nutation_iau2000b(jd_tt: JulianDate) -> (f64, f64) {
+    nutation_series::<false>(jd_tt).0
+}
+
+/// Angles (radians) and their time derivatives (radians per Julian century).
+pub(crate) fn nutation_series<const RATES: bool>(jd_tt: JulianDate) -> ((f64, f64), (f64, f64)) {
     let t = centuries_tt(jd_tt);
-    let a = delaunay_arguments_2000b(t);
+    let a = DELAUNAY.map(|(c0,c1)| ((c0+c1*t) % TURNAS) * ARCSEC_TO_RAD);
+    let (mut dp_dt, mut de_dt) = (0.0, 0.0);
     let mut dp = 0.0;
     let mut de = 0.0;
     // Smallest terms first for better floating-point summation.
@@ -155,13 +160,24 @@ pub fn nutation_iau2000b(jd_tt: JulianDate) -> (f64, f64) {
             .sum::<f64>()
             % core::f64::consts::TAU;
         let (s, c) = arg.sin_cos();
-        dp += (term.ps + term.pst * t) * s + term.pc * c;
-        de += (term.ec + term.ect * t) * c + term.es * s;
+        let ps = term.ps + term.pst * t;
+        let ec = term.ec + term.ect * t;
+        dp += ps * s + term.pc * c;
+        de += ec * c + term.es * s;
+        if RATES {
+            let rate = term.n.iter().zip(DELAUNAY)
+                .map(|(&n, (_, slope))| f64::from(n) * slope).sum::<f64>() * ARCSEC_TO_RAD;
+            dp_dt += term.pst * s + rate * (ps * c - term.pc * s);
+            de_dt += term.ect * c + rate * (term.es * c - ec * s);
+        }
     }
     let dpsi = dp * U2R + DPPLAN;
     let deps = de * U2R + DEPLAN;
-    let fj2 = -2.7774e-6 * t;
-    (dpsi * (1.0 + 0.4697e-6 + fj2), deps * (1.0 + fj2))
+    let j2_rate = -2.7774e-6;
+    let fp = 1.0 + 0.4697e-6 + j2_rate * t;
+    let fe = 1.0 + j2_rate * t;
+    ((dpsi * fp, deps * fe),
+     (dp_dt * U2R * fp + dpsi * j2_rate, de_dt * U2R * fe + deps * j2_rate))
 }
 
 /// Alias of [`nutation_iau2000b`] (`(Δψ, Δε)` in radians, TT argument).

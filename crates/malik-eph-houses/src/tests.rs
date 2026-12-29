@@ -694,3 +694,49 @@ fn invalid_inputs_are_rejected() {
     assert!(compute_houses(0.0, 0.0, 400.0, EPS, p).is_err());
     assert!(compute_houses(f64::NAN, 0.0, 0.0, EPS, p).is_err());
 }
+
+#[test]
+fn degree_trig_is_exact_at_cardinal_angles() {
+    for (x, s, c) in [
+        (0.0, 0.0, 1.0),
+        (90.0, 1.0, 0.0),
+        (180.0, 0.0, -1.0),
+        (270.0, -1.0, 0.0),
+        (360.0, 0.0, 1.0),
+        (-90.0, -1.0, 0.0),
+        (720.0, 0.0, 1.0),
+    ] {
+        let (ss, cc) = sincosd(x);
+        assert_eq!((ss, cc), (s, c), "{x}");
+        assert!(ss.is_sign_positive() || ss != 0.0, "-0.0 at {x}");
+    }
+}
+
+#[test]
+fn whole_sign_cardinal_boundary_armc_270_inside_polar_band() {
+    // ARMC = 270°, φ = 66.5°, ε = 23.4367°: the ASC is exactly 0° Aries. `sin 360°` round-off
+    // used to give 359.99999999999494° and shift all twelve Whole Sign houses by 30°.
+    let h = compute_houses_from_armc(270.0, 66.5, EPS, HouseSystem::WholeSign).unwrap();
+    assert_eq!(h.asc, 0.0, "ASC {}", h.asc);
+    for (i, c) in h.cusps.iter().enumerate() {
+        assert_eq!(*c, 30.0 * i as f64, "cusp {}", i + 1);
+    }
+    let e = compute_houses_from_armc(270.0, 66.5, EPS, HouseSystem::Equal).unwrap();
+    assert_eq!(e.cusps[0], 0.0);
+}
+
+#[test]
+fn ascendant_rate_free_of_cancellation_near_polar_circle() {
+    // φ + ε = 90° (tan φ · tan ε ≈ 1), ARMC 1e-7° past 270°. Reference from 80-digit
+    // decimal evaluation of the same closed form on the exact f64 inputs: 51.637315735108…
+    let r = ascendant_rate(270.000_000_1, 66.563_3, EPS);
+    assert!((r - 51.637_315_735_108_3).abs() < 1e-6 * 51.64, "{r}");
+    // Farther from the singularity (reference 0.458750536778632…).
+    let r = ascendant_rate(270.001, 66.563_3, EPS);
+    assert!((r - 0.458_750_536_778_632).abs() < 1e-9, "{r}");
+    // And consistent with a centered difference of the ascendant itself.
+    let (t, h) = (270.000_000_1, 1e-11);
+    let fd = wrap_deg_signed_180(ascendant_deg(t + h, 66.563_3, EPS) - ascendant_deg(t - h, 66.563_3, EPS))
+        / (2.0 * h);
+    assert!((fd - 51.637_315_735).abs() < 0.05, "{fd}");
+}
