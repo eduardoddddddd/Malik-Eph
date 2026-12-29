@@ -142,14 +142,33 @@ fn vertex_is_western_on_prime_vertical() {
 }
 
 #[test]
-fn equatorial_ascendant_is_east_point_projection() {
+fn equatorial_ascendant_is_ascendant_at_equator() {
     for &armc in &ARMCS {
         let ea = equatorial_ascendant_deg(armc, EPS);
-        // Ecliptic longitude of the equator's east point via vectors.
-        let e = east(armc);
-        let lon = atan2d(e.y * cosd(EPS) + e.z * sind(EPS), e.x);
-        assert!(close(ea, lon, 1e-9));
+        assert!((0.0..360.0).contains(&ea));
+        // Geometric definition: ecliptic point on the eastern horizon of latitude 0°,
+        // i.e. on the hour circle of the equator's east point (RA = ARMC + 90°).
+        let p = ecl_vec(ea);
+        assert!(p.dot(zenith(armc, 0.0)).abs() < 1e-9, "armc={armc}");
+        assert!(p.dot(east(armc)) > 0.0, "armc={armc}");
+        let (ra, _) = ra_dec(ea);
+        assert!(close(ra, armc + 90.0, 1e-9), "armc={armc}");
+        assert!(
+            close(ea, ascendant_deg(armc, 0.0, EPS), 1e-9),
+            "armc={armc}"
+        );
+        // It is NOT the Morinus (orthogonal) projection away from the cardinal points.
+        let a = wrap_deg_360(armc + 90.0);
+        if (a - 90.0 * (a / 90.0).round()).abs() > 1.0 {
+            assert!(!close(
+                ea,
+                equator_point_to_ecliptic(armc + 90.0, EPS),
+                1e-3
+            ));
+        }
     }
+    // Cardinal boundary: ARMC = 270° gives exactly 0° (not 359.9999999999998°).
+    assert_eq!(equatorial_ascendant_deg(270.0, EPS), 0.0);
 }
 
 #[test]
@@ -395,24 +414,52 @@ fn equal_and_whole_sign() {
             assert!(close(e.cusp_speeds[i], e.asc_speed, 1e-6));
             assert_eq!(w.cusp_speeds[i], 0.0);
         }
-        let sign_start = (w.asc / 30.0).floor() * 30.0;
-        assert_eq!(w.cusps[0], sign_start);
+        // Sign containing the ASC, with round-off at a sign boundary resolved upwards.
+        let sign_start = wrap_deg_360(((w.asc + 1e-12) / 30.0).floor() * 30.0);
+        assert_eq!(w.cusps[0], sign_start, "armc={armc} asc={}", w.asc);
     }
+}
+
+#[test]
+fn whole_sign_cardinal_boundary_is_clean() {
+    // ARMC = 270°: ASC is exactly 0° Aries at any latitude outside the polar singularity;
+    // the round-off value 359.9999999999998° must not shift all 12 houses by 30°.
+    for lat in [BUENOS_AIRES, 0.0, MADRID, REYKJAVIK] {
+        let w = houses(270.0, lat, HouseSystem::WholeSign);
+        assert_eq!(w.asc, 0.0, "lat={lat}");
+        for (i, &c) in w.cusps.iter().enumerate() {
+            assert_eq!(c, 30.0 * i as f64, "lat={lat} i={i}");
+        }
+        // ARMC = 90°: ASC = 180° (Libra) up to round-off; houses start at Libra.
+        let w = houses(90.0, lat, HouseSystem::WholeSign);
+        assert!(close(w.asc, 180.0, 1e-12), "lat={lat}");
+        assert_eq!(w.cusps[0], 180.0, "lat={lat} asc={}", w.asc);
+    }
+    // Genuine interior points still use the containing sign.
+    assert_eq!(whole_sign_start(29.999_999), 0.0);
+    assert_eq!(whole_sign_start(30.0 - 1e-13), 30.0);
+    assert_eq!(whole_sign_start(360.0 - 1e-13), 0.0);
+    assert_eq!(whole_sign_start(0.0), 0.0);
+    assert_eq!(whole_sign_start(359.5), 330.0);
 }
 
 #[test]
 fn morinus_projects_equator_orthogonally() {
     for &armc in &ARMCS {
         let h = houses(armc, REYKJAVIK, HouseSystem::Morinus);
-        assert!(close(h.cusps[0], h.equasc, 1e-12));
-        for i in 0..12 {
+        assert!(close(
+            h.cusps[0],
+            equator_point_to_ecliptic(armc + 90.0, EPS),
+            1e-12
+        ));
+        for (i, &c) in h.cusps.iter().enumerate() {
             // Ecliptic point whose great circle through the ecliptic poles meets the equator at
             // RA = ARMC + 90 + 30i: the ecliptic-pole meridian plane contains the equator point.
             let q = eq_vec(armc + 90.0 + 30.0 * i as f64, 0.0);
             let k = Vec3::new(0.0, -sind(EPS), cosd(EPS));
             let normal = k.cross(q);
-            assert!(ecl_vec(h.cusps[i]).dot(normal).abs() < 1e-9);
-            assert!(ecl_vec(h.cusps[i]).dot(q) > 0.0);
+            assert!(ecl_vec(c).dot(normal).abs() < 1e-9);
+            assert!(ecl_vec(c).dot(q) > 0.0);
         }
         // Morinus is latitude independent.
         let other = houses(armc, BUENOS_AIRES, HouseSystem::Morinus);
@@ -491,6 +538,122 @@ fn speeds_are_positive_and_wrap_safe() {
                 }
             }
         }
+    }
+}
+
+/// Independent numerical derivative of the ASC (wrap-safe), deg/day.
+fn asc_fd_speed(armc: f64, lat: f64) -> f64 {
+    let h = 1e-5;
+    let d =
+        wrap_deg_signed_180(ascendant_deg(armc + h, lat, EPS) - ascendant_deg(armc - h, lat, EPS));
+    d / (2.0 * h) * DEFAULT_ARMC_RATE_DEG_PER_DAY
+}
+
+#[test]
+fn asc_speed_matches_numerical_derivative() {
+    for lat in [BUENOS_AIRES, 0.0, MADRID, REYKJAVIK, -60.0] {
+        for &armc in &ARMCS {
+            let h = houses(armc, lat, HouseSystem::Placidus);
+            let fd = asc_fd_speed(armc, lat);
+            assert!(
+                (h.asc_speed - fd).abs() < 1e-4 * fd.abs().max(1.0),
+                "lat={lat} armc={armc}: {} vs {fd}",
+                h.asc_speed
+            );
+        }
+    }
+}
+
+#[test]
+fn asc_speed_has_no_spike_across_polar_inversion() {
+    // Inside the polar circle the eastern ASC switches intersection (constant 180° offset);
+    // the speed must follow the analytic branch derivative, never ±180°/dt (≈ −32 M°/day).
+    for lat in [TROMSO, 80.0, -75.0, 89.9] {
+        let mut armc = 0.0;
+        while armc < 360.0 {
+            for sys in [
+                HouseSystem::Placidus,
+                HouseSystem::Equal,
+                HouseSystem::Porphyry,
+                HouseSystem::WholeSign,
+            ] {
+                let h = houses(armc, lat, sys);
+                assert!(
+                    h.asc_speed.is_finite() && h.asc_speed.abs() < 1e5,
+                    "{sys:?} lat={lat} armc={armc}: {}",
+                    h.asc_speed
+                );
+                for s in h.cusp_speeds {
+                    assert!(
+                        s.is_finite() && s.abs() < 1e5,
+                        "{sys:?} lat={lat} armc={armc}: {s}"
+                    );
+                }
+            }
+            armc += 0.137;
+        }
+        // Exactly at an inversion (east component = 0) the branch derivative is 0, finite.
+        let s_th = -cosd(EPS) * cosd(lat) / (sind(lat) * sind(EPS));
+        if s_th.abs() <= 1.0 {
+            let armc = wrap_deg_360(asind(s_th));
+            let h = houses(armc, lat, HouseSystem::Equal);
+            assert!(
+                h.asc_speed.abs() < 1.0,
+                "lat={lat} armc={armc}: {}",
+                h.asc_speed
+            );
+            assert!(h.cusp_speeds.iter().all(|&s| s == h.asc_speed));
+        }
+    }
+}
+
+#[test]
+fn porphyry_speeds_are_analytic_trisections() {
+    for lat in [MADRID, TROMSO] {
+        let h = houses(123.4, lat, HouseSystem::Porphyry);
+        let q = (h.asc_speed - h.mc_speed) / 3.0;
+        assert!((h.cusp_speeds[10] - (h.mc_speed + q)).abs() < 1e-9);
+        assert!((h.cusp_speeds[11] - (h.mc_speed + 2.0 * q)).abs() < 1e-9);
+        assert!((h.cusp_speeds[1] - (h.asc_speed - q)).abs() < 1e-9);
+        for i in 0..6 {
+            assert_eq!(h.cusp_speeds[i], h.cusp_speeds[i + 6]);
+        }
+        // Agrees with a finite difference away from branch flips.
+        let p = houses(123.4 + 1e-5, lat, HouseSystem::Porphyry);
+        let m = houses(123.4 - 1e-5, lat, HouseSystem::Porphyry);
+        for i in 0..12 {
+            let fd =
+                wrap_deg_signed_180(p.cusps[i] - m.cusps[i]) / 2e-5 * DEFAULT_ARMC_RATE_DEG_PER_DAY;
+            assert!(
+                (h.cusp_speeds[i] - fd).abs() < 1e-3 * fd.abs().max(1.0),
+                "lat={lat} i={i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn polar_circle_singularity_is_deterministic() {
+    let lat = 90.0 - EPS;
+    for (lat, armc, want) in [(lat, 270.0, 0.0), (-lat, 90.0, 180.0)] {
+        assert_eq!(ascendant_deg(armc, lat, EPS), want, "lat={lat}");
+        for sys in ALL {
+            let h = houses(armc, lat, sys);
+            assert_eq!(h.asc, want, "{sys:?} lat={lat}");
+            assert!(h.polar_fallback, "{sys:?} lat={lat}");
+            assert!(h.asc_speed.is_finite());
+            assert!((h.asc_speed - 0.5 * cosd(EPS) * DEFAULT_ARMC_RATE_DEG_PER_DAY).abs() < 1e-9);
+            for i in 0..12 {
+                assert!(
+                    h.cusps[i].is_finite() && h.cusp_speeds[i].is_finite(),
+                    "{sys:?} i={i}"
+                );
+            }
+        }
+        // The returned point is the horizon east point, which lies on the ecliptic there.
+        let p = ecl_vec(want);
+        assert!(p.dot(zenith(armc, lat)).abs() < 1e-9);
+        assert!(p.dot(east(armc)) > 0.999_999);
     }
 }
 

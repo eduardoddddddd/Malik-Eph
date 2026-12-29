@@ -40,10 +40,14 @@ impl ChebyshevSegment {
     /// Checks internal consistency (ranges, degree, coefficient count, finiteness).
     pub fn validate(&self) -> Result<(), EphError> {
         if !(self.start_jd.is_finite() && self.end_jd.is_finite() && self.start_jd < self.end_jd) {
-            return Err(EphError::InvalidArgument("segment requires finite start_jd < end_jd"));
+            return Err(EphError::InvalidArgument(
+                "segment requires finite start_jd < end_jd",
+            ));
         }
         if !(self.granule_days.is_finite() && self.granule_days > 0.0) {
-            return Err(EphError::InvalidArgument("granule_days must be finite and positive"));
+            return Err(EphError::InvalidArgument(
+                "granule_days must be finite and positive",
+            ));
         }
         if self.degree > MAX_DEGREE {
             return Err(EphError::InvalidArgument("degree exceeds MAX_DEGREE"));
@@ -53,10 +57,14 @@ impl ChebyshevSegment {
             return Err(EphError::InvalidArgument("too many granules"));
         }
         if self.coeffs.len() != count * 3 * (usize::from(self.degree) + 1) {
-            return Err(EphError::InvalidArgument("coefficient count does not match granules/degree"));
+            return Err(EphError::InvalidArgument(
+                "coefficient count does not match granules/degree",
+            ));
         }
         if self.coeffs.iter().any(|c| !c.is_finite()) {
-            return Err(EphError::InvalidArgument("non-finite Chebyshev coefficient"));
+            return Err(EphError::InvalidArgument(
+                "non-finite Chebyshev coefficient",
+            ));
         }
         Ok(())
     }
@@ -92,7 +100,9 @@ pub fn fit_chebyshev_segment<F: FnMut(f64) -> Vec3>(
     if !(start_jd.is_finite() && end_jd.is_finite() && start_jd < end_jd)
         || !(granule_days.is_finite() && granule_days > 0.0)
     {
-        return Err(EphError::InvalidArgument("invalid segment range or granule length"));
+        return Err(EphError::InvalidArgument(
+            "invalid segment range or granule length",
+        ));
     }
     let count = seg.granule_count();
     let half = 0.5 * granule_days;

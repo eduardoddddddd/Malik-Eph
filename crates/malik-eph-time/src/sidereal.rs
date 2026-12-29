@@ -25,13 +25,14 @@ fn wrap_tau(a: f64) -> f64 {
 
 /// Earth Rotation Angle `θ = 2π(0.7790572732640 + 1.00273781191135448·Du)` in radians `[0, 2π)`.
 ///
-/// `Du = JD(UT1) − 2451545.0`. The integer-day part of `Du` contributes whole turns and is
-/// removed before scaling to keep full precision.
+/// `Du = JD(UT1) − 2451545.0`. Following the IAU ERA00 formulation, the `1·Du` turn term is
+/// replaced by the day fractions of **both** parts of the date, `frac(high) + frac(low)`, taken
+/// directly from the two-part JD (J2000.0 is an integer day, so whole turns drop out exactly);
+/// only the small `0.00273…·Du` term uses the collapsed `Du`.
 pub fn earth_rotation_angle_rad(jd_ut1: JulianDate) -> f64 {
-    let d1 = jd_ut1.high - JD_J2000;
-    let d2 = jd_ut1.low;
-    let frac = d1.rem_euclid(1.0) + d2.rem_euclid(1.0);
-    let du = d1 + d2;
+    let (d1, d2) = (jd_ut1.high, jd_ut1.low);
+    let frac = (d1 % 1.0) + (d2 % 1.0);
+    let du = (d1 - JD_J2000) + d2;
     wrap_tau(TAU * (frac + 0.779_057_273_264_0 + 0.002_737_811_911_354_48 * du))
 }
 
@@ -119,13 +120,13 @@ const CT_T0: [([i8; 5], f64, f64); 25] = [
     ([0, 1, 2, -2, 1], 0.45e-6, 0.00),
     ([0, 0, 4, -4, 4], 0.36e-6, 0.00),
     ([0, 0, 2, 0, 0], 0.32e-6, 0.00),
-    ([0, 0, 2, 2, 2], 0.28e-6, 0.00),
+    ([0, 0, 2, 0, 2], 0.28e-6, 0.00),
     ([1, 0, 2, 0, 3], 0.27e-6, 0.00),
     ([1, 0, 2, 0, 1], 0.26e-6, 0.00),
     ([0, 0, 2, -2, 0], -0.21e-6, 0.00),
     ([0, 1, -2, 2, -3], 0.19e-6, 0.00),
     ([0, 1, -2, 2, -1], 0.18e-6, 0.00),
-    ([0, 0, 0, 2, 0], -0.15e-6, 0.00),
+    ([0, 0, 0, 2, 0], 0.15e-6, 0.00),
     ([1, 0, 0, -2, 1], 0.14e-6, 0.00),
     ([1, 0, 0, -2, -1], 0.14e-6, 0.00),
 ];
@@ -151,42 +152,47 @@ pub fn equation_of_equinoxes_complementary_rad(jd_tt: JulianDate) -> f64 {
     (s0 + s1 * t) * ARCSEC_TO_RAD
 }
 
-/// Equation of the equinoxes `Δψ·cos ε + CT` in radians.
+/// Equation of the equinoxes (IAU 2000) `Δψ·cos ε_A + CT` in radians.
+///
+/// `mean_obliquity_rad` must be the **mean** obliquity of date `ε_A` (IAU 2006, TT), as in the
+/// IAU 2000 definition of the equation of the equinoxes; passing the true obliquity
+/// `ε_A + Δε` changes the result by `Δψ·sin ε·Δε` (≲ 1e-10 rad).
 #[inline]
 pub fn equation_of_equinoxes_rad(
     jd_tt: JulianDate,
     nutation_dpsi_rad: f64,
-    obliquity_rad: f64,
+    mean_obliquity_rad: f64,
 ) -> f64 {
-    nutation_dpsi_rad * obliquity_rad.cos() + equation_of_equinoxes_complementary_rad(jd_tt)
+    nutation_dpsi_rad * mean_obliquity_rad.cos() + equation_of_equinoxes_complementary_rad(jd_tt)
 }
 
 /// Greenwich Apparent Sidereal Time in radians `[0, 2π)`: GMST(UT1, TT) + equation of the equinoxes.
 ///
-/// `nutation_dpsi_rad` is the nutation in longitude and `true_obliquity_rad` the obliquity of
-/// date (mean or true: the difference changes GAST by < 1e-10 rad).
+/// `nutation_dpsi_rad` is the nutation in longitude and `mean_obliquity_rad` the **mean**
+/// obliquity of date `ε_A` (TT), which the IAU 2000 equation of the equinoxes multiplies by
+/// `cos ε_A` (see [`equation_of_equinoxes_rad`]).
 pub fn gast_rad(
     jd_ut1: JulianDate,
     jd_tt: JulianDate,
     nutation_dpsi_rad: f64,
-    true_obliquity_rad: f64,
+    mean_obliquity_rad: f64,
 ) -> f64 {
     wrap_tau(
         gmst_rad(jd_ut1, jd_tt)
-            + equation_of_equinoxes_rad(jd_tt, nutation_dpsi_rad, true_obliquity_rad),
+            + equation_of_equinoxes_rad(jd_tt, nutation_dpsi_rad, mean_obliquity_rad),
     )
 }
 
-/// Greenwich Apparent Sidereal Time in degrees `[0, 360)`.
+/// Greenwich Apparent Sidereal Time in degrees `[0, 360)` (`mean_obliquity_rad` as in [`gast_rad`]).
 #[inline]
 pub fn gast_deg(
     jd_ut1: JulianDate,
     jd_tt: JulianDate,
     nutation_dpsi_rad: f64,
-    true_obliquity_rad: f64,
+    mean_obliquity_rad: f64,
 ) -> f64 {
     malik_eph_core::wrap_deg_360(
-        gast_rad(jd_ut1, jd_tt, nutation_dpsi_rad, true_obliquity_rad).to_degrees(),
+        gast_rad(jd_ut1, jd_tt, nutation_dpsi_rad, mean_obliquity_rad).to_degrees(),
     )
 }
 
@@ -213,6 +219,40 @@ mod tests {
         let e2 = earth_rotation_angle_rad(JulianDate::new(JD_J2000 + 1.0, 0.0));
         let adv = (e2 - era).rem_euclid(TAU);
         assert!((adv - TAU * 0.002_737_811_911_354_48).abs() < 1e-12);
+    }
+
+    #[test]
+    fn era_independent_of_two_part_split() {
+        let reference = earth_rotation_angle_rad(JulianDate::new(MJD0, 54_388.0));
+        for (hi, lo) in [
+            (2_454_388.5, 0.0),
+            (2_454_388.0, 0.5),
+            (2_454_389.0, -0.5),
+            (0.5, 2_454_388.0),
+            (JD_J2000, 2_454_388.5 - JD_J2000),
+        ] {
+            let era = earth_rotation_angle_rad(JulianDate::new(hi, lo));
+            let d =
+                (era - reference + core::f64::consts::PI).rem_euclid(TAU) - core::f64::consts::PI;
+            assert!(d.abs() < 1e-12, "({hi}, {lo}) -> {era} vs {reference}");
+        }
+        // A 1 µs UT1 step in the low part is resolved (≈ 7.29e-11 rad).
+        let a = earth_rotation_angle_rad(JulianDate::new(2_454_388.5, 0.0));
+        let b = earth_rotation_angle_rad(JulianDate::new(2_454_388.5, 1e-6 / 86_400.0));
+        let step = b - a;
+        assert!((step - 7.292_115e-11).abs() < 1e-14, "{step}");
+    }
+
+    #[test]
+    fn complementary_terms_table_entries() {
+        // IERS 2003 eect00: +0.28 µas·sin(2F + 2Ω) and +0.15 µas·sin(2D).
+        assert!(CT_T0
+            .iter()
+            .any(|&(m, s, c)| m == [0, 0, 2, 0, 2] && s == 0.28e-6 && c == 0.0));
+        assert!(CT_T0
+            .iter()
+            .any(|&(m, s, c)| m == [0, 0, 0, 2, 0] && s == 0.15e-6 && c == 0.0));
+        assert!(!CT_T0.iter().any(|&(m, ..)| m == [0, 0, 2, 2, 2]));
     }
 
     #[test]

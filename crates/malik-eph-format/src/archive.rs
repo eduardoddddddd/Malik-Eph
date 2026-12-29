@@ -42,7 +42,11 @@ impl<'a> EphemerisArchive<'a> {
     }
 
     /// Evaluates `body` at `jd` through the cascade.
-    pub fn state(&self, body: Body, jd: JulianDate) -> Result<(StateVector, QualityFlag), EphError> {
+    pub fn state(
+        &self,
+        body: Body,
+        jd: JulianDate,
+    ) -> Result<(StateVector, QualityFlag), EphError> {
         for p in &self.packs {
             if let Some(e) = p.find_segment(body, jd) {
                 return Ok(p.evaluate_entry(e, jd));

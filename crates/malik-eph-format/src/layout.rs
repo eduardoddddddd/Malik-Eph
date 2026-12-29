@@ -78,9 +78,23 @@ pub struct SegmentEntry {
 
 impl SegmentEntry {
     /// Number of granules needed to cover `[start, end]` with `granule_days`.
+    ///
+    /// Guarantees exact coverage `n · g >= end − start` (no tolerance is subtracted before
+    /// `ceil`, so the tail of the last granule never leaves sub-millisecond gaps uncovered).
     pub(crate) fn required_granules(start: f64, end: f64, granule_days: f64) -> f64 {
-        let ratio = (end - start) / granule_days;
-        (ratio - 1e-9).ceil().max(1.0)
+        let span = end - start;
+        let mut n = (span / granule_days).ceil().max(1.0);
+        // Guard against the quotient rounding down across an integer.
+        while n * granule_days < span {
+            n += 1.0;
+        }
+        n
+    }
+
+    /// True if `count` granules of `granule_days` cover `[start, end]` exactly.
+    #[inline]
+    pub(crate) fn covers_span(count: f64, start: f64, end: f64, granule_days: f64) -> bool {
+        count * granule_days >= end - start
     }
 
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
@@ -100,9 +114,12 @@ impl SegmentEntry {
 
     /// Parses and validates an entry against a file of `file_len` bytes.
     pub(crate) fn decode(b: &[u8], file_len: usize) -> Result<Self, EphError> {
-        let body = Body::from_id(rd_u16(b, 0)).ok_or(EphError::CorruptArchive("unknown body id"))?;
-        let quality = quality_from_u8(b[2]).ok_or(EphError::CorruptArchive("unknown quality flag"))?;
-        let encoding = Encoding::from_u8(b[3]).ok_or(EphError::CorruptArchive("unknown encoding"))?;
+        let body =
+            Body::from_id(rd_u16(b, 0)).ok_or(EphError::CorruptArchive("unknown body id"))?;
+        let quality =
+            quality_from_u8(b[2]).ok_or(EphError::CorruptArchive("unknown quality flag"))?;
+        let encoding =
+            Encoding::from_u8(b[3]).ok_or(EphError::CorruptArchive("unknown encoding"))?;
         let degree = rd_u16(b, 4);
         let entry = Self {
             body,
@@ -117,7 +134,9 @@ impl SegmentEntry {
             granule_count: rd_u32(b, 48),
         };
         if degree > MAX_DEGREE {
-            return Err(EphError::CorruptArchive("segment degree exceeds MAX_DEGREE"));
+            return Err(EphError::CorruptArchive(
+                "segment degree exceeds MAX_DEGREE",
+            ));
         }
         if !(entry.segment_start_jd.is_finite()
             && entry.segment_end_jd.is_finite()
@@ -128,9 +147,23 @@ impl SegmentEntry {
         if !(entry.granule_days.is_finite() && entry.granule_days > 0.0) {
             return Err(EphError::CorruptArchive("invalid granule length"));
         }
-        let need = Self::required_granules(entry.segment_start_jd, entry.segment_end_jd, entry.granule_days);
-        if entry.granule_count == 0 || f64::from(entry.granule_count) < need {
-            return Err(EphError::CorruptArchive("granule count does not cover segment"));
+        let need = Self::required_granules(
+            entry.segment_start_jd,
+            entry.segment_end_jd,
+            entry.granule_days,
+        );
+        if entry.granule_count == 0
+            || f64::from(entry.granule_count) < need
+            || !Self::covers_span(
+                f64::from(entry.granule_count),
+                entry.segment_start_jd,
+                entry.segment_end_jd,
+                entry.granule_days,
+            )
+        {
+            return Err(EphError::CorruptArchive(
+                "granule count does not cover segment",
+            ));
         }
         let expect_len = (entry.granule_count as u64)
             .checked_mul(encoding.granule_len(degree) as u64)
@@ -185,4 +218,34 @@ pub(crate) fn rd_u64(b: &[u8], at: usize) -> u64 {
 #[inline]
 pub(crate) fn rd_f64(b: &[u8], at: usize) -> f64 {
     f64::from_bits(rd_u64(b, at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SegmentEntry;
+
+    #[test]
+    fn required_granules_cover_span_exactly() {
+        // Old rule `ceil(ratio - 1e-9)` left the last ~1e-9 granule uncovered.
+        let (start, g) = (2_451_545.0, 32.0);
+        let end = start + 10.0 * g + 1e-7; // ~8.6 ms past 10 granules
+        let n = SegmentEntry::required_granules(start, end, g);
+        assert_eq!(n, 11.0);
+        assert!(SegmentEntry::covers_span(n, start, end, g));
+        assert!(!SegmentEntry::covers_span(10.0, start, end, g));
+
+        // Exact multiples do not gain a spurious extra granule.
+        assert_eq!(SegmentEntry::required_granules(0.0, 320.0, 32.0), 10.0);
+        assert_eq!(SegmentEntry::required_granules(0.0, 1.0, 4.0), 1.0);
+
+        // Quotients that round near an integer still cover the span.
+        for (s, e, g) in [
+            (0.0, 0.3, 0.1),
+            (0.0, 0.7, 0.1),
+            (2_451_545.0, 2_451_545.9, 0.3),
+        ] {
+            let n = SegmentEntry::required_granules(s, e, g);
+            assert!(SegmentEntry::covers_span(n, s, e, g), "{s} {e} {g} -> {n}");
+        }
+    }
 }

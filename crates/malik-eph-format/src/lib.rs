@@ -46,15 +46,17 @@
 //! When several segments of a body overlap, the first in directory order wins.
 
 pub mod archive;
-pub mod checksum;
 pub mod chebyshev;
+pub mod checksum;
 pub mod layout;
 pub mod reader;
 pub mod segment;
 pub mod writer;
 
 pub use archive::EphemerisArchive;
-pub use chebyshev::{clenshaw_rva, clenshaw_rva_with, evaluate_state, fit_chebyshev_granule, MAX_DEGREE};
+pub use chebyshev::{
+    clenshaw_rva, clenshaw_rva_with, evaluate_state, fit_chebyshev_granule, MAX_DEGREE,
+};
 pub use layout::{Encoding, SegmentEntry, MAGIC, VERSION};
 pub use reader::MephReader;
 pub use segment::{fit_chebyshev_segment, ChebyshevSegment};

@@ -34,6 +34,14 @@ const PLACIDUS_TOL_DEG: f64 = 1e-12;
 /// Maximum fixed-point iterations before switching to bisection for Placidus.
 const PLACIDUS_MAX_FIXED_POINT_ITER: usize = 500;
 
+/// Angular snapping tolerance (degrees) for cardinal / sign boundaries polluted by round-off
+/// (e.g. `sin 360° ≈ −2.4e-16` turning an exact `0°` into `359.9999999999998°`).
+const BOUNDARY_SNAP_DEG: f64 = 1e-12;
+
+/// Below this norm of `(y, x)` in the ascendant `atan2` both components vanish: the ecliptic
+/// coincides with the horizon (polar circle, `|φ| = 90° − ε` at `ARMC = 270°` N / `90°` S).
+const ASC_SINGULAR_NORM: f64 = 1e-12;
+
 /// Kept for workspace bootstrap compatibility.
 pub fn crate_ready() -> bool {
     true
@@ -129,19 +137,76 @@ pub fn midheaven_deg(armc_deg: f64, true_obliquity_deg: f64) -> f64 {
     ra_to_ecliptic(armc_deg, true_obliquity_deg)
 }
 
-/// Ascendant: the ecliptic point on the **eastern** horizon, valid at every latitude
-/// (including inside the polar circles, where the classical formula may return the western point).
-pub fn ascendant_deg(armc_deg: f64, geolat_deg: f64, true_obliquity_deg: f64) -> f64 {
-    let asc = asc_from_oa(armc_deg + 90.0, geolat_deg, true_obliquity_deg);
+/// Maps values within [`BOUNDARY_SNAP_DEG`] below `360°` onto an exact `0°`.
+#[inline]
+fn snap_full_turn(x: f64) -> f64 {
+    if 360.0 - x < BOUNDARY_SNAP_DEG {
+        0.0
+    } else {
+        x
+    }
+}
+
+/// Ascendant plus a flag telling whether the exact polar-circle singularity was hit.
+///
+/// At `|φ| = 90° − ε` with `ARMC = 270°` (North) or `90°` (South) the ecliptic coincides with
+/// the horizon and `atan2(0, 0)` is undefined; the deterministic value returned there is the
+/// horizon's east point `ARMC + 90°` (which then lies on the ecliptic).
+fn ascendant_checked(armc_deg: f64, geolat_deg: f64, eps_deg: f64) -> (f64, bool) {
+    let oa = armc_deg + 90.0;
+    let cp = cosd(geolat_deg);
+    let y = sind(oa) * cp;
+    let x = cosd(oa) * cosd(eps_deg) * cp - sind(geolat_deg) * sind(eps_deg);
+    if y.hypot(x) < ASC_SINGULAR_NORM {
+        return (snap_full_turn(wrap_deg_360(oa)), true);
+    }
+    let asc = wrap_deg_360(atan2d(y, x));
     // Sign of (ecliptic direction · east point) for the classical solution:
     // cos ε · cos φ + sin φ · sin ε · sin ARMC. Negative => western intersection, flip it.
-    let east = cosd(true_obliquity_deg) * cosd(geolat_deg)
-        + sind(geolat_deg) * sind(true_obliquity_deg) * sind(armc_deg);
-    if east < 0.0 {
+    let east = cosd(eps_deg) * cp + sind(geolat_deg) * sind(eps_deg) * sind(armc_deg);
+    let asc = if east < 0.0 {
         wrap_deg_360(asc + 180.0)
     } else {
         asc
+    };
+    (snap_full_turn(asc), false)
+}
+
+/// Ascendant: the ecliptic point on the **eastern** horizon, valid at every latitude
+/// (including inside the polar circles, where the classical formula may return the western point).
+///
+/// At the exact polar-circle singularity (ecliptic ≡ horizon) the east point `ARMC + 90°` is
+/// returned deterministically.
+pub fn ascendant_deg(armc_deg: f64, geolat_deg: f64, true_obliquity_deg: f64) -> f64 {
+    ascendant_checked(armc_deg, geolat_deg, true_obliquity_deg).0
+}
+
+/// Exact derivative `dλ_ASC / dARMC` (dimensionless, deg per deg of ARMC).
+///
+/// With `θ = ARMC`: `dλ/dθ = (cos ε + tan φ · sin ε · sin θ) /
+/// (cos²θ + (sin θ · cos ε + tan φ · sin ε)²)`, evaluated multiplied through by `cos²φ` so it
+/// stays finite at `|φ| = 90°`. The east/west branch flip of the ascendant adds a constant 180°,
+/// so this derivative holds inside each regular branch (no spurious 180°/dt jump).
+/// At the polar-circle singularity (0/0) the limit along `θ` is returned: `cos ε / 2`.
+fn ascendant_rate(armc_deg: f64, geolat_deg: f64, eps_deg: f64) -> f64 {
+    let (st, ct) = (sind(armc_deg), cosd(armc_deg));
+    let (sp, cp) = (sind(geolat_deg), cosd(geolat_deg));
+    let (se, ce) = (sind(eps_deg), cosd(eps_deg));
+    let y = cp * ct;
+    let x = cp * st * ce + sp * se;
+    let den = y * y + x * x;
+    if den.sqrt() < ASC_SINGULAR_NORM {
+        return 0.5 * ce;
     }
+    cp * (cp * ce + sp * se * st) / den
+}
+
+/// Exact derivative `dλ_MC / dARMC` (dimensionless).
+#[inline]
+fn midheaven_rate(armc_deg: f64, eps_deg: f64) -> f64 {
+    let (st, ct) = (sind(armc_deg), cosd(armc_deg));
+    let ce = cosd(eps_deg);
+    ce / (ct * ct * ce * ce + st * st)
 }
 
 /// Converts an equatorial-of-date direction to ecliptic longitude.
@@ -171,10 +236,12 @@ pub fn vertex_deg(armc_deg: f64, geolat_deg: f64, true_obliquity_deg: f64) -> f6
     vec_to_ecliptic_lon(line, true_obliquity_deg)
 }
 
-/// Equatorial Ascendant (East Point): ecliptic longitude of the equator's east point
-/// (`RA = ARMC + 90°`) projected orthogonally onto the ecliptic.
+/// Equatorial Ascendant (East Point): the Ascendant for geographic latitude 0°, i.e. the ecliptic
+/// point on the equatorial horizon, `λ = atan2(sin A, cos A · cos ε)` with `A = ARMC + 90°`
+/// (projection of the equator's east point along its hour circle — **not** the orthogonal
+/// projection used by Morinus cusps).
 pub fn equatorial_ascendant_deg(armc_deg: f64, true_obliquity_deg: f64) -> f64 {
-    equator_point_to_ecliptic(armc_deg + 90.0, true_obliquity_deg)
+    snap_full_turn(ra_to_ecliptic(armc_deg + 90.0, true_obliquity_deg))
 }
 
 // ── House systems ───────────────────────────────────────────────────────────
@@ -333,15 +400,44 @@ fn topocentric(armc: f64, lat: f64, eps: f64, asc: f64, mc: f64) -> [f64; 12] {
     )
 }
 
+/// Start of the zodiac sign containing `asc`, robust to round-off at sign boundaries: an ASC
+/// within [`BOUNDARY_SNAP_DEG`] of a multiple of 30° is taken to be exactly on it.
+fn whole_sign_start(asc: f64) -> f64 {
+    let nearest = (asc / 30.0).round();
+    let sign = if (asc - 30.0 * nearest).abs() < BOUNDARY_SNAP_DEG {
+        nearest
+    } else {
+        (asc / 30.0).floor()
+    };
+    30.0 * sign.rem_euclid(12.0)
+}
+
+/// Analytic Porphyry cusp speeds from the ASC and MC speeds (opposite cusps share speeds).
+fn porphyry_speeds(asc_speed: f64, mc_speed: f64) -> [f64; 12] {
+    let upper = (asc_speed - mc_speed) / 3.0; // d/dt of (ASC − MC)/3
+    let lower = (mc_speed - asc_speed) / 3.0; // d/dt of (IC − ASC)/3
+    let mut s = [0.0; 12];
+    s[9] = mc_speed;
+    s[10] = mc_speed + upper;
+    s[11] = mc_speed + 2.0 * upper;
+    s[0] = asc_speed;
+    s[1] = asc_speed + lower;
+    s[2] = asc_speed + 2.0 * lower;
+    for i in [9usize, 10, 11, 0, 1, 2] {
+        s[(i + 6) % 12] = s[i];
+    }
+    s
+}
+
 fn snapshot(armc: f64, lat: f64, eps: f64, system: HouseSystem) -> Snapshot {
     let armc = wrap_deg_360(armc);
-    let asc = ascendant_deg(armc, lat, eps);
+    let (asc, asc_singular) = ascendant_checked(armc, lat, eps);
     let mc = midheaven_deg(armc, eps);
     let vertex = vertex_deg(armc, lat, eps);
     let equasc = equatorial_ascendant_deg(armc, eps);
     let inside_polar_circle = lat.abs() >= 90.0 - eps;
 
-    let mut polar_fallback = false;
+    let mut polar_fallback = asc_singular;
     let mut quadrant = |native: Option<[f64; 12]>| match native {
         Some(c) if !inside_polar_circle && c.iter().all(|v| v.is_finite()) => c,
         _ => {
@@ -354,7 +450,7 @@ fn snapshot(armc: f64, lat: f64, eps: f64, system: HouseSystem) -> Snapshot {
         HouseSystem::Porphyry => porphyry(asc, mc),
         HouseSystem::Equal => core::array::from_fn(|i| wrap_deg_360(asc + 30.0 * i as f64)),
         HouseSystem::WholeSign => {
-            let start = (asc / 30.0).floor() * 30.0;
+            let start = whole_sign_start(asc);
             core::array::from_fn(|i| wrap_deg_360(start + 30.0 * i as f64))
         }
         HouseSystem::Morinus => {
@@ -383,6 +479,20 @@ fn snapshot(armc: f64, lat: f64, eps: f64, system: HouseSystem) -> Snapshot {
         equasc,
         polar_fallback,
     }
+}
+
+/// Centered finite-difference cusp speeds in ARMC (wrap-safe), in degrees per day.
+fn finite_difference_speeds(
+    armc: f64,
+    lat: f64,
+    eps: f64,
+    system: HouseSystem,
+    armc_rate_deg_per_day: f64,
+) -> [f64; 12] {
+    let plus = snapshot(armc + SPEED_STEP_DEG, lat, eps, system);
+    let minus = snapshot(armc - SPEED_STEP_DEG, lat, eps, system);
+    let scale = armc_rate_deg_per_day / (2.0 * SPEED_STEP_DEG);
+    core::array::from_fn(|i| wrap_deg_signed_180(plus.cusps[i] - minus.cusps[i]) * scale)
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
@@ -427,8 +537,11 @@ pub fn compute_houses_from_armc(
 
 /// Like [`compute_houses_from_armc`] with an explicit ARMC rate (`deg/day`) for the speeds.
 ///
-/// Speeds are centered finite differences in ARMC (wrap-safe), scaled by `armc_rate_deg_per_day`.
-/// Whole Sign cusps are piecewise constant, so their speeds are reported as `0.0`.
+/// ASC and MC speeds are exact analytic derivatives (valid inside each regular branch of the
+/// ascendant, so the polar east/west inversion never produces a spurious 180°/dt spike). Equal,
+/// Porphyry (and Porphyry polar-fallback) cusp speeds are derived analytically from them; the
+/// remaining systems use centered finite differences in ARMC (wrap-safe). Everything is scaled
+/// by `armc_rate_deg_per_day`. Whole Sign cusps are piecewise constant, so their speeds are `0.0`.
 pub fn compute_houses_from_armc_with_rate(
     armc_deg: f64,
     geolat_deg: f64,
@@ -446,16 +559,18 @@ pub fn compute_houses_from_armc_with_rate(
     let (lat, eps) = (geolat_deg, true_obliquity_deg);
 
     let now = snapshot(armc, lat, eps, system);
-    let plus = snapshot(armc + SPEED_STEP_DEG, lat, eps, system);
-    let minus = snapshot(armc - SPEED_STEP_DEG, lat, eps, system);
+    let asc_speed = ascendant_rate(armc, lat, eps) * armc_rate_deg_per_day;
+    let mc_speed = midheaven_rate(armc, eps) * armc_rate_deg_per_day;
 
-    let scale = armc_rate_deg_per_day / (2.0 * SPEED_STEP_DEG);
-    let speed = |a: f64, b: f64| wrap_deg_signed_180(a - b) * scale;
-
-    let cusp_speeds: [f64; 12] = if system == HouseSystem::WholeSign {
-        [0.0; 12]
-    } else {
-        core::array::from_fn(|i| speed(plus.cusps[i], minus.cusps[i]))
+    let cusp_speeds: [f64; 12] = match system {
+        HouseSystem::WholeSign => [0.0; 12],
+        HouseSystem::Equal => [asc_speed; 12],
+        HouseSystem::Porphyry => porphyry_speeds(asc_speed, mc_speed),
+        HouseSystem::Morinus => {
+            finite_difference_speeds(armc, lat, eps, system, armc_rate_deg_per_day)
+        }
+        _ if now.polar_fallback => porphyry_speeds(asc_speed, mc_speed),
+        _ => finite_difference_speeds(armc, lat, eps, system, armc_rate_deg_per_day),
     };
 
     Ok(HouseCusps {
@@ -466,8 +581,8 @@ pub fn compute_houses_from_armc_with_rate(
         armc,
         vertex: now.vertex,
         equasc: now.equasc,
-        asc_speed: speed(plus.asc, minus.asc),
-        mc_speed: speed(plus.mc, minus.mc),
+        asc_speed,
+        mc_speed,
         armc_speed: armc_rate_deg_per_day,
         polar_fallback: now.polar_fallback,
     })

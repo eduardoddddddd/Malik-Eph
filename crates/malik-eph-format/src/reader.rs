@@ -4,8 +4,8 @@ use malik_eph_core::{Body, EphError, JulianDate, QualityFlag, StateVector};
 
 use crate::chebyshev::{assemble_state, clenshaw_rva_with};
 use crate::layout::{
-    rd_f32, rd_f64, rd_i32, rd_u16, rd_u32, rd_u64, Encoding, SegmentEntry, DIR_ENTRY_LEN, HEADER_LEN,
-    MAGIC, VERSION,
+    rd_f32, rd_f64, rd_i32, rd_u16, rd_u32, rd_u64, Encoding, SegmentEntry, DIR_ENTRY_LEN,
+    HEADER_LEN, MAGIC, VERSION,
 };
 use crate::writer::file_checksum;
 
@@ -37,7 +37,9 @@ impl<'a> MephReader<'a> {
             return Err(EphError::CorruptArchive("unexpected header length"));
         }
         if rd_u64(bytes, 40) != bytes.len() as u64 {
-            return Err(EphError::CorruptArchive("file length mismatch (truncated?)"));
+            return Err(EphError::CorruptArchive(
+                "file length mismatch (truncated?)",
+            ));
         }
         let checksum = rd_u64(bytes, 48);
         if file_checksum(bytes) != checksum {
@@ -54,7 +56,9 @@ impl<'a> MephReader<'a> {
             let at = HEADER_LEN + i * DIR_ENTRY_LEN;
             let e = SegmentEntry::decode(&bytes[at..at + DIR_ENTRY_LEN], bytes.len())?;
             if e.byte_offset < dir_end as u64 {
-                return Err(EphError::CorruptArchive("segment payload overlaps directory"));
+                return Err(EphError::CorruptArchive(
+                    "segment payload overlaps directory",
+                ));
             }
             entries.push(e);
         }
@@ -101,10 +105,13 @@ impl<'a> MephReader<'a> {
 
     /// Time span `[min, max]` covered by `body`, if present.
     pub fn body_range(&self, body: Body) -> Option<(f64, f64)> {
-        self.entries.iter().filter(|e| e.body == body).fold(None, |acc, e| {
-            let (lo, hi) = acc.unwrap_or((e.segment_start_jd, e.segment_end_jd));
-            Some((lo.min(e.segment_start_jd), hi.max(e.segment_end_jd)))
-        })
+        self.entries
+            .iter()
+            .filter(|e| e.body == body)
+            .fold(None, |acc, e| {
+                let (lo, hi) = acc.unwrap_or((e.segment_start_jd, e.segment_end_jd));
+                Some((lo.min(e.segment_start_jd), hi.max(e.segment_end_jd)))
+            })
     }
 
     /// First segment (directory order) of `body` covering `jd`.
@@ -125,7 +132,11 @@ impl<'a> MephReader<'a> {
 
     /// Evaluates position (AU), velocity (AU/day) and acceleration (AU/day^2)
     /// of `body` at TDB Julian Date `jd`.
-    pub fn state(&self, body: Body, jd: JulianDate) -> Result<(StateVector, QualityFlag), EphError> {
+    pub fn state(
+        &self,
+        body: Body,
+        jd: JulianDate,
+    ) -> Result<(StateVector, QualityFlag), EphError> {
         match self.find_segment(body, jd) {
             Some(e) => Ok(self.evaluate_entry(e, jd)),
             None => match self.body_range(body) {
@@ -159,7 +170,8 @@ impl<'a> MephReader<'a> {
             Encoding::Float64 => {
                 for axis in 0..3 {
                     let ab = axis * (n + 1) * 8;
-                    (p[axis], dp[axis], d2p[axis]) = clenshaw_rva_with(n, |k| rd_f64(b, ab + k * 8), t);
+                    (p[axis], dp[axis], d2p[axis]) =
+                        clenshaw_rva_with(n, |k| rd_f64(b, ab + k * 8), t);
                 }
             }
             Encoding::QuantizedI32 => {

@@ -33,7 +33,11 @@ impl MephWriter {
 
     /// Encodes and appends a segment. Directory order equals insertion order,
     /// and earlier segments win when ranges of the same body overlap.
-    pub fn add_segment(&mut self, seg: &ChebyshevSegment, encoding: Encoding) -> Result<(), EphError> {
+    pub fn add_segment(
+        &mut self,
+        seg: &ChebyshevSegment,
+        encoding: Encoding,
+    ) -> Result<(), EphError> {
         seg.validate()?;
         let count = seg.granule_count();
         let glen = encoding.granule_len(seg.degree);
@@ -71,13 +75,23 @@ impl MephWriter {
     /// Serializes header, directory and payloads, and stamps the FNV-1a 64 checksum.
     pub fn finish(&self) -> Result<Vec<u8>, EphError> {
         if self.entries.is_empty() {
-            return Err(EphError::InvalidArgument("a .meph archive needs at least one segment"));
+            return Err(EphError::InvalidArgument(
+                "a .meph archive needs at least one segment",
+            ));
         }
         if !self.emrat.is_finite() {
             return Err(EphError::InvalidArgument("emrat must be finite"));
         }
-        let start = self.entries.iter().map(|e| e.segment_start_jd).fold(f64::INFINITY, f64::min);
-        let end = self.entries.iter().map(|e| e.segment_end_jd).fold(f64::NEG_INFINITY, f64::max);
+        let start = self
+            .entries
+            .iter()
+            .map(|e| e.segment_start_jd)
+            .fold(f64::INFINITY, f64::min);
+        let end = self
+            .entries
+            .iter()
+            .map(|e| e.segment_end_jd)
+            .fold(f64::NEG_INFINITY, f64::max);
         let dir_end = HEADER_LEN + self.entries.len() * DIR_ENTRY_LEN;
         let total = dir_end + self.payloads.iter().map(Vec::len).sum::<usize>();
 
@@ -138,7 +152,9 @@ fn encode_quantized(g: &[&[f64]; 3], out: &mut Vec<u8>) -> Result<(), EphError> 
     // Round the scale up so that |q_k| <= QUANT_MAX always holds.
     let mut scale = ((max_w / QUANT_MAX) * (1.0 + 1e-6)) as f32;
     if !scale.is_finite() {
-        return Err(EphError::InvalidArgument("coefficients too large for QuantizedI32"));
+        return Err(EphError::InvalidArgument(
+            "coefficients too large for QuantizedI32",
+        ));
     }
     if !scale.is_normal() {
         scale = f32::MIN_POSITIVE;

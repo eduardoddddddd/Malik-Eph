@@ -85,14 +85,26 @@ fn diff_seconds(a: JulianDate, b: JulianDate) -> f64 {
 
 /// `TAI − UTC` in seconds at the given UTC instant, or `None` before 1961-01-01 (UTC undefined).
 pub fn tai_minus_utc_seconds(jd_utc: JulianDate) -> Option<f64> {
-    let jd = jd_utc.as_f64();
-    if !jd.is_finite() || jd < UTC_START_JD {
+    if !(jd_utc.high.is_finite() && jd_utc.low.is_finite()) {
         return None;
     }
-    if let Some(&(_, s)) = LEAP_SECONDS.iter().rev().find(|&&(start, _)| jd >= start) {
+    // Compare against epochs part-wise: collapsing to a single f64 (ulp ≈ 40 µs at JD 2.4e6)
+    // could round an instant just before midnight onto the epoch itself.
+    let at_or_after = |epoch: f64| (jd_utc.high - epoch) + jd_utc.low >= 0.0;
+    if !at_or_after(UTC_START_JD) {
+        return None;
+    }
+    if let Some(&(_, s)) = LEAP_SECONDS
+        .iter()
+        .rev()
+        .find(|&&(start, _)| at_or_after(start))
+    {
         return Some(s);
     }
-    let &(_, base, mjd_ref, rate) = DRIFT.iter().rev().find(|&&(start, ..)| jd >= start)?;
+    let &(_, base, mjd_ref, rate) = DRIFT
+        .iter()
+        .rev()
+        .find(|&&(start, ..)| at_or_after(start))?;
     let mjd = (jd_utc.high - MJD_ZERO) + jd_utc.low;
     Some(base + (mjd - mjd_ref) * rate)
 }
@@ -330,6 +342,35 @@ mod tests {
         assert_eq!(tai_minus_utc_seconds(jd(2016, 12, 31, 0.99)), Some(36.0));
         assert_eq!(tai_minus_utc_seconds(jd(2017, 1, 1, 0.0)), Some(37.0));
         assert_eq!(tai_minus_utc_seconds(jd(2026, 12, 29, 0.0)), Some(37.0));
+    }
+
+    #[test]
+    fn leap_second_epoch_compared_part_wise() {
+        // 2016-12-31 23:59:59.999990 UTC: 10 µs before the 2017-01-01 step (below the f64 ulp
+        // of a collapsed JD, ≈ 40 µs) must still give 36 s.
+        let epoch = 2_457_754.5;
+        let just_before = JulianDate::new(2_457_754.0, 0.5 - 10e-6 / SECONDS_PER_DAY);
+        assert_eq!(
+            just_before.as_f64(),
+            epoch,
+            "collapsed JD rounds onto the epoch"
+        );
+        assert_eq!(tai_minus_utc_seconds(just_before), Some(36.0));
+        let alt = JulianDate::new(epoch, -10e-6 / SECONDS_PER_DAY);
+        assert_eq!(tai_minus_utc_seconds(alt), Some(36.0));
+        assert_eq!(
+            tai_minus_utc_seconds(JulianDate::new(epoch, 0.0)),
+            Some(37.0)
+        );
+        assert_eq!(
+            tai_minus_utc_seconds(JulianDate::new(2_457_754.0, 0.5)),
+            Some(37.0)
+        );
+        // Same for the UTC origin.
+        assert_eq!(
+            tai_minus_utc_seconds(JulianDate::new(UTC_START_JD, -1e-6 / SECONDS_PER_DAY)),
+            None
+        );
     }
 
     #[test]

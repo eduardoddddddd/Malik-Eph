@@ -1,4 +1,6 @@
-use malik_eph_core::{Body, EphError, JulianDate, QualityFlag, Vec3, EMRAT_DE441, GM_SUN_AU3_PER_DAY2, JD_J2000};
+use malik_eph_core::{
+    Body, EphError, JulianDate, QualityFlag, Vec3, EMRAT_DE441, GM_SUN_AU3_PER_DAY2, JD_J2000,
+};
 use malik_eph_format::{
     fit_chebyshev_segment, Encoding, EphemerisArchive, MephReader, MephWriter, MAGIC,
 };
@@ -68,8 +70,16 @@ fn max_err(a: Vec3, b: Vec3) -> f64 {
     d.x.abs().max(d.y.abs()).max(d.z.abs())
 }
 
-fn pack(orbit: Kepler, body: Body, quality: QualityFlag, start: f64, end: f64, enc: Encoding) -> Vec<u8> {
-    let seg = fit_chebyshev_segment(|jd| orbit.state(jd).0, body, quality, start, end, 8.0, 10).unwrap();
+fn pack(
+    orbit: Kepler,
+    body: Body,
+    quality: QualityFlag,
+    start: f64,
+    end: f64,
+    enc: Encoding,
+) -> Vec<u8> {
+    let seg =
+        fit_chebyshev_segment(|jd| orbit.state(jd).0, body, quality, start, end, 8.0, 10).unwrap();
     let mut w = MephWriter::new(EMRAT_DE441);
     w.add_segment(&seg, enc).unwrap();
     w.finish().unwrap()
@@ -78,7 +88,14 @@ fn pack(orbit: Kepler, body: Body, quality: QualityFlag, start: f64, end: f64, e
 fn check_orbit(orbit: Kepler, enc: Encoding, samples: usize) -> (f64, f64, f64) {
     let start = JD_J2000 - 200.0;
     let end = JD_J2000 + 200.0;
-    let bytes = pack(orbit, Body::Mars, QualityFlag::Observational, start, end, enc);
+    let bytes = pack(
+        orbit,
+        Body::Mars,
+        QualityFlag::Observational,
+        start,
+        end,
+        enc,
+    );
     let r = MephReader::new(&bytes).unwrap();
     let (mut ep, mut ev, mut ea) = (0.0_f64, 0.0_f64, 0.0_f64);
     for i in 0..=samples {
@@ -109,16 +126,49 @@ fn quantized_keplerian_roundtrip_and_size() {
     assert!(ea < 1e-9, "acc err {ea:e}");
 
     let s = JD_J2000;
-    let f = pack(EARTH_LIKE, Body::Earth, QualityFlag::Observational, s, s + 800.0, Encoding::Float64);
-    let q = pack(EARTH_LIKE, Body::Earth, QualityFlag::Observational, s, s + 800.0, Encoding::QuantizedI32);
-    assert!((q.len() as f64) < 0.6 * f.len() as f64, "{} vs {}", q.len(), f.len());
+    let f = pack(
+        EARTH_LIKE,
+        Body::Earth,
+        QualityFlag::Observational,
+        s,
+        s + 800.0,
+        Encoding::Float64,
+    );
+    let q = pack(
+        EARTH_LIKE,
+        Body::Earth,
+        QualityFlag::Observational,
+        s,
+        s + 800.0,
+        Encoding::QuantizedI32,
+    );
+    assert!(
+        (q.len() as f64) < 0.6 * f.len() as f64,
+        "{} vs {}",
+        q.len(),
+        f.len()
+    );
 }
 
 #[test]
 fn writer_is_deterministic_and_header_is_consistent() {
     let s = JD_J2000;
-    let a = pack(EARTH_LIKE, Body::Venus, QualityFlag::Observational, s, s + 64.0, Encoding::Float64);
-    let b = pack(EARTH_LIKE, Body::Venus, QualityFlag::Observational, s, s + 64.0, Encoding::Float64);
+    let a = pack(
+        EARTH_LIKE,
+        Body::Venus,
+        QualityFlag::Observational,
+        s,
+        s + 64.0,
+        Encoding::Float64,
+    );
+    let b = pack(
+        EARTH_LIKE,
+        Body::Venus,
+        QualityFlag::Observational,
+        s,
+        s + 64.0,
+        Encoding::Float64,
+    );
     assert_eq!(a, b);
     assert_eq!(a[..4], MAGIC);
     let r = MephReader::new(&a).unwrap();
@@ -134,7 +184,14 @@ fn writer_is_deterministic_and_header_is_consistent() {
 #[test]
 fn corruption_is_detected() {
     let s = JD_J2000;
-    let good = pack(EARTH_LIKE, Body::Mars, QualityFlag::Observational, s, s + 64.0, Encoding::QuantizedI32);
+    let good = pack(
+        EARTH_LIKE,
+        Body::Mars,
+        QualityFlag::Observational,
+        s,
+        s + 64.0,
+        Encoding::QuantizedI32,
+    );
     assert!(MephReader::new(&good).is_ok());
 
     for &at in &[0usize, 5, 20, 70, good.len() / 2, good.len() - 1] {
@@ -145,14 +202,27 @@ fn corruption_is_detected() {
             "flip at {at} not detected"
         );
     }
-    assert!(matches!(MephReader::new(&good[..good.len() - 4]), Err(EphError::CorruptArchive(_))));
-    assert!(matches!(MephReader::new(&good[..10]), Err(EphError::CorruptArchive(_))));
+    assert!(matches!(
+        MephReader::new(&good[..good.len() - 4]),
+        Err(EphError::CorruptArchive(_))
+    ));
+    assert!(matches!(
+        MephReader::new(&good[..10]),
+        Err(EphError::CorruptArchive(_))
+    ));
 }
 
 #[test]
 fn errors_for_missing_body_and_out_of_range() {
     let s = JD_J2000;
-    let bytes = pack(EARTH_LIKE, Body::Mars, QualityFlag::Observational, s, s + 64.0, Encoding::Float64);
+    let bytes = pack(
+        EARTH_LIKE,
+        Body::Mars,
+        QualityFlag::Observational,
+        s,
+        s + 64.0,
+        Encoding::Float64,
+    );
     let r = MephReader::new(&bytes).unwrap();
     assert_eq!(
         r.state(Body::Jupiter, JulianDate::from_f64(s)).unwrap_err(),
@@ -170,15 +240,43 @@ fn errors_for_missing_body_and_out_of_range() {
 #[test]
 fn multi_pack_cascade() {
     let modern_orbit = EARTH_LIKE;
-    let historic_orbit = Kepler { a: 1.5, ..EARTH_LIKE };
-    let modern = pack(modern_orbit, Body::Mars, QualityFlag::Observational, JD_J2000 - 80.0, JD_J2000 + 80.0, Encoding::Float64);
+    let historic_orbit = Kepler {
+        a: 1.5,
+        ..EARTH_LIKE
+    };
+    let modern = pack(
+        modern_orbit,
+        Body::Mars,
+        QualityFlag::Observational,
+        JD_J2000 - 80.0,
+        JD_J2000 + 80.0,
+        Encoding::Float64,
+    );
 
     // Historic pack: wider Mars range plus a Ceres segment, two segments in one file.
     let mut w = MephWriter::new(EMRAT_DE441);
     let hs = JD_J2000 - 400.0;
     let he = JD_J2000 + 400.0;
-    let mars = fit_chebyshev_segment(|jd| historic_orbit.state(jd).0, Body::Mars, QualityFlag::NumericalIntegration, hs, he, 8.0, 10).unwrap();
-    let ceres = fit_chebyshev_segment(|jd| historic_orbit.state(jd).0, Body::Ceres, QualityFlag::ChaoticExtrapolation, hs, he, 16.0, 12).unwrap();
+    let mars = fit_chebyshev_segment(
+        |jd| historic_orbit.state(jd).0,
+        Body::Mars,
+        QualityFlag::NumericalIntegration,
+        hs,
+        he,
+        8.0,
+        10,
+    )
+    .unwrap();
+    let ceres = fit_chebyshev_segment(
+        |jd| historic_orbit.state(jd).0,
+        Body::Ceres,
+        QualityFlag::ChaoticExtrapolation,
+        hs,
+        he,
+        16.0,
+        12,
+    )
+    .unwrap();
     w.add_segment(&mars, Encoding::QuantizedI32).unwrap();
     w.add_segment(&ceres, Encoding::Float64).unwrap();
     let historic = w.finish().unwrap();
@@ -202,7 +300,9 @@ fn multi_pack_cascade() {
     assert_eq!(arch.resolve(Body::Mars, JulianDate::from_f64(jd)), Some(1));
 
     // Body only in the historic pack.
-    let (_, q) = arch.state(Body::Ceres, JulianDate::from_f64(JD_J2000)).unwrap();
+    let (_, q) = arch
+        .state(Body::Ceres, JulianDate::from_f64(JD_J2000))
+        .unwrap();
     assert_eq!(q, QualityFlag::ChaoticExtrapolation);
 
     // Errors aggregate over packs.
@@ -214,7 +314,8 @@ fn multi_pack_cascade() {
         other => panic!("unexpected {other:?}"),
     }
     assert_eq!(
-        arch.state(Body::Pluto, JulianDate::from_f64(JD_J2000)).unwrap_err(),
+        arch.state(Body::Pluto, JulianDate::from_f64(JD_J2000))
+            .unwrap_err(),
         EphError::UnsupportedBody(Body::Pluto)
     );
 }
@@ -222,13 +323,26 @@ fn multi_pack_cascade() {
 #[test]
 fn two_part_julian_date_precision() {
     let s = JD_J2000;
-    let bytes = pack(EARTH_LIKE, Body::Mars, QualityFlag::Observational, s, s + 64.0, Encoding::Float64);
+    let bytes = pack(
+        EARTH_LIKE,
+        Body::Mars,
+        QualityFlag::Observational,
+        s,
+        s + 64.0,
+        Encoding::Float64,
+    );
     let r = MephReader::new(&bytes).unwrap();
     // A 1e-9 day (86 µs) step in the low part is below f64 resolution of a
     // single JD (~4.7e-10 d granularity) but must be resolved by the two-part path.
     let dt = 1e-9;
-    let a = r.state(Body::Mars, JulianDate::new(s + 20.0, 0.25 + dt)).unwrap().0;
-    let b = r.state(Body::Mars, JulianDate::new(s + 20.0, 0.25)).unwrap().0;
+    let a = r
+        .state(Body::Mars, JulianDate::new(s + 20.0, 0.25 + dt))
+        .unwrap()
+        .0;
+    let b = r
+        .state(Body::Mars, JulianDate::new(s + 20.0, 0.25))
+        .unwrap()
+        .0;
     let expected = b.vel * dt;
     let got = a.pos - b.pos;
     assert!(max_err(got, expected) < 1e-15, "{got:?} vs {expected:?}");
@@ -238,7 +352,16 @@ fn two_part_julian_date_precision() {
 fn writer_rejects_invalid_input() {
     let w = MephWriter::new(EMRAT_DE441);
     assert!(w.finish().is_err());
-    let mut seg = fit_chebyshev_segment(|jd| EARTH_LIKE.state(jd).0, Body::Mars, QualityFlag::Observational, JD_J2000, JD_J2000 + 16.0, 8.0, 6).unwrap();
+    let mut seg = fit_chebyshev_segment(
+        |jd| EARTH_LIKE.state(jd).0,
+        Body::Mars,
+        QualityFlag::Observational,
+        JD_J2000,
+        JD_J2000 + 16.0,
+        8.0,
+        6,
+    )
+    .unwrap();
     seg.coeffs.pop();
     let mut w = MephWriter::new(EMRAT_DE441);
     assert!(w.add_segment(&seg, Encoding::Float64).is_err());
@@ -246,9 +369,22 @@ fn writer_rejects_invalid_input() {
 
 fn orbit_strategy() -> impl Strategy<Value = Kepler> {
     use std::f64::consts::TAU;
-    (0.7f64..6.0, 0.0f64..0.3, 0.0f64..1.2, 0.0f64..TAU, 0.0f64..TAU, 0.0f64..TAU).prop_map(
-        |(a, e, inc, node, peri, m0)| Kepler { a, e, inc, node, peri, m0 },
+    (
+        0.7f64..6.0,
+        0.0f64..0.3,
+        0.0f64..1.2,
+        0.0f64..TAU,
+        0.0f64..TAU,
+        0.0f64..TAU,
     )
+        .prop_map(|(a, e, inc, node, peri, m0)| Kepler {
+            a,
+            e,
+            inc,
+            node,
+            peri,
+            m0,
+        })
 }
 
 proptest! {

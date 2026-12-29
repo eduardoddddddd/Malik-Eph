@@ -74,7 +74,12 @@ pub fn evaluate_state(
 
 /// Scales normalized-time derivatives by the granule half span.
 #[inline]
-pub(crate) fn assemble_state(p: [f64; 3], dp: [f64; 3], d2p: [f64; 3], half_span_days: f64) -> StateVector {
+pub(crate) fn assemble_state(
+    p: [f64; 3],
+    dp: [f64; 3],
+    d2p: [f64; 3],
+    half_span_days: f64,
+) -> StateVector {
     let inv_h = 1.0 / half_span_days;
     let inv_h2 = inv_h * inv_h;
     StateVector {
@@ -102,17 +107,23 @@ pub fn fit_chebyshev_granule<F: FnMut(f64) -> Vec3>(
     degree: u16,
 ) -> Result<[Vec<f64>; 3], EphError> {
     if degree == 0 || degree > MAX_DEGREE {
-        return Err(EphError::InvalidArgument("Chebyshev degree must be in 1..=MAX_DEGREE"));
+        return Err(EphError::InvalidArgument(
+            "Chebyshev degree must be in 1..=MAX_DEGREE",
+        ));
     }
     if !(half_span_days.is_finite() && half_span_days > 0.0) || !mid_jd.is_finite() {
-        return Err(EphError::InvalidArgument("granule span must be finite and positive"));
+        return Err(EphError::InvalidArgument(
+            "granule span must be finite and positive",
+        ));
     }
     let n = usize::from(degree);
     let mut samples = Vec::with_capacity(n + 1);
     for j in 0..=n {
         let v = f(mid_jd + half_span_days * lobatto_node(j, n));
         if !(v.x.is_finite() && v.y.is_finite() && v.z.is_finite()) {
-            return Err(EphError::InvalidArgument("fitted function returned a non-finite value"));
+            return Err(EphError::InvalidArgument(
+                "fitted function returned a non-finite value",
+            ));
         }
         samples.push(v);
     }
@@ -128,7 +139,11 @@ pub fn fit_chebyshev_granule<F: FnMut(f64) -> Vec3>(
             acc[1] += w * s.y * c;
             acc[2] += w * s.z * c;
         }
-        let norm = if k == 0 || k == n { 1.0 / n as f64 } else { 2.0 / n as f64 };
+        let norm = if k == 0 || k == n {
+            1.0 / n as f64
+        } else {
+            2.0 / n as f64
+        };
         for (o, a) in out.iter_mut().zip(acc) {
             o[k] = a * norm;
         }
