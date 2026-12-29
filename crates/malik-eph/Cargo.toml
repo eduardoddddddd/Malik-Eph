@@ -13,6 +13,7 @@ malik-eph-format.workspace = true
 malik-eph-astrometry.workspace = true
 malik-eph-houses.workspace = true
 malik-eph-events.workspace = true
+yoke = { version = "0.8", features = ["derive"] }
 
 [dev-dependencies]
 proptest.workspace = true
