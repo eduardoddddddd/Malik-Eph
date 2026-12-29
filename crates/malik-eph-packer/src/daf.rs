@@ -68,9 +68,16 @@ impl SpkSegment {
         }
     }
 
-    /// Chebyshev degree of the records.
-    pub fn degree(&self) -> usize {
-        (self.rsize - 2) / self.components() - 1
+    /// Chebyshev degree of Type 2 / Type 3 records, or `None` for other SPK segment types.
+    pub fn degree(&self) -> Option<usize> {
+        if self.data_type != 2 && self.data_type != 3 {
+            return None;
+        }
+        let comps = self.components();
+        if self.rsize < 2 + comps || !(self.rsize - 2).is_multiple_of(comps) {
+            return None;
+        }
+        Some((self.rsize - 2) / comps - 1)
     }
 }
 
@@ -199,14 +206,35 @@ impl<R: Read + Seek> SpkFile<R> {
             let s = &mut file.segments[i];
             s.init = rd_f64(&buf, 0, little);
             s.intlen = rd_f64(&buf, 8, little);
-            s.rsize = rd_f64(&buf, 16, little) as usize;
-            s.n_records = rd_f64(&buf, 24, little) as usize;
+            let raw_rsize = rd_f64(&buf, 16, little);
+            let raw_nrec = rd_f64(&buf, 24, little);
+            let seg_words = seg.end - seg.begin + 1;
+            let as_usize = |x: f64| -> Option<usize> {
+                if x.is_finite() && x >= 1.0 && x <= (usize::MAX as f64) && x.fract() == 0.0 {
+                    Some(x as usize)
+                } else {
+                    None
+                }
+            };
+            let (Some(rsize), Some(n_records)) = (as_usize(raw_rsize), as_usize(raw_nrec)) else {
+                return Err(PackerError::Parse(format!(
+                    "non-integer Type {} directory sizes for target {}",
+                    s.data_type, s.target
+                )));
+            };
+            s.rsize = rsize;
+            s.n_records = n_records;
             let comps = s.components();
-            if s.rsize < 2 + comps
-                || !(s.rsize - 2).is_multiple_of(comps)
+            let total_words = (s.n_records as u64)
+                .checked_mul(s.rsize as u64)
+                .and_then(|p| p.checked_add(4));
+            if !s.init.is_finite()
+                || !s.intlen.is_finite()
                 || s.intlen <= 0.0
-                || s.n_records == 0
-                || (s.n_records * s.rsize) as u64 + 4 != seg.end - seg.begin + 1
+                || s.rsize < 2 + comps
+                || !(s.rsize - 2).is_multiple_of(comps)
+                || s.rsize.checked_mul(8).is_none()
+                || total_words != Some(seg_words)
             {
                 return Err(PackerError::Parse(format!(
                     "inconsistent Type {} directory for target {}",
@@ -241,15 +269,27 @@ impl<R: Read + Seek> SpkFile<R> {
     /// State (km, km/s) of `target` relative to its segment center.
     pub fn segment_state(&mut self, idx: usize, et: f64) -> Result<(Vec3, Vec3, i32)> {
         let seg = self.segments[idx];
-        let rec_idx = (((et - seg.init) / seg.intlen).floor().max(0.0) as usize)
-            .min(seg.n_records - 1);
+        let rec_idx =
+            (((et - seg.init) / seg.intlen).floor().max(0.0) as usize).min(seg.n_records - 1);
         let cached = matches!(&self.cache, Some((s, r, _)) if *s == idx && *r == rec_idx);
         if !cached {
-            let mut bytes = vec![0u8; seg.rsize * 8];
-            let addr = seg.begin - 1 + (rec_idx * seg.rsize) as u64;
-            read_exact_at(&mut self.src, addr * 8, &mut bytes)?;
+            let byte_len = seg
+                .rsize
+                .checked_mul(8)
+                .ok_or_else(|| PackerError::Parse("SPK record byte length overflow".into()))?;
+            let mut bytes = vec![0u8; byte_len];
+            let word_off = (rec_idx as u64)
+                .checked_mul(seg.rsize as u64)
+                .ok_or_else(|| PackerError::Parse("SPK record word offset overflow".into()))?;
+            let addr = (seg.begin - 1)
+                .checked_add(word_off)
+                .and_then(|w| w.checked_mul(8))
+                .ok_or_else(|| PackerError::Parse("SPK record byte address overflow".into()))?;
+            read_exact_at(&mut self.src, addr, &mut bytes)?;
             let little = self.little;
-            let rec = (0..seg.rsize).map(|i| rd_f64(&bytes, i * 8, little)).collect();
+            let rec = (0..seg.rsize)
+                .map(|i| rd_f64(&bytes, i * 8, little))
+                .collect();
             self.cache = Some((idx, rec_idx, rec));
         }
         let rec = match &self.cache {
@@ -257,7 +297,10 @@ impl<R: Read + Seek> SpkFile<R> {
             None => unreachable_cache()?,
         };
         let (mid, radius) = (rec[0], rec[1]);
-        let n1 = seg.degree() + 1;
+        let degree = seg
+            .degree()
+            .ok_or_else(|| PackerError::Parse("unsupported SPK segment type".into()))?;
+        let n1 = degree + 1;
         let tau = (et - mid) / radius;
         let mut p = [0.0; 3];
         let mut v = [0.0; 3];
@@ -306,7 +349,10 @@ impl<R: Read + Seek> SpkFile<R> {
         let (pt, vt) = self.state_ssb_km(target, et)?;
         let (po, vo) = self.state_ssb_km(observer, et)?;
         let k = 1.0 / AU_KM;
-        Ok(PosVel::new((pt - po) * k, (vt - vo) * (k * SECONDS_PER_DAY)))
+        Ok(PosVel::new(
+            (pt - po) * k,
+            (vt - vo) * (k * SECONDS_PER_DAY),
+        ))
     }
 
     /// Coverage (JD) of `target` as the hull of its segments.
@@ -341,7 +387,11 @@ impl<R: Read + Seek> PlanetaryEphemeris for SpkFile<R> {
     }
 
     fn coverage(&self, body: Body) -> Option<(f64, f64)> {
-        let id = if body == Body::Moon { 301 } else { naif_id(body)? };
+        let id = if body == Body::Moon {
+            301
+        } else {
+            naif_id(body)?
+        };
         self.target_range(id)
     }
 }
@@ -478,7 +528,18 @@ pub fn write_spk_type2(segments: &[SpkType2Segment]) -> Result<Vec<u8>> {
         let end = out.len() / 8;
         let start_et = seg.init;
         let end_et = seg.init + seg.intlen * seg.records.len() as f64;
-        summaries.push((start_et, end_et, [seg.target, seg.center, seg.frame, 2, begin as i32, end as i32]));
+        summaries.push((
+            start_et,
+            end_et,
+            [
+                seg.target,
+                seg.center,
+                seg.frame,
+                2,
+                begin as i32,
+                end as i32,
+            ],
+        ));
     }
     let free = (out.len() / 8 + 1) as i32;
     out[84..88].copy_from_slice(&free.to_le_bytes());
@@ -514,7 +575,11 @@ mod tests {
     fn moon_geo(et: f64) -> Vec3 {
         let w = core::f64::consts::TAU / (27.321_661 * SECONDS_PER_DAY);
         let r = 384_400.0;
-        Vec3::new(r * (w * et).cos(), r * (w * et).sin(), 0.1 * r * (w * et).sin())
+        Vec3::new(
+            r * (w * et).cos(),
+            r * (w * et).sin(),
+            0.1 * r * (w * et).sin(),
+        )
     }
 
     /// Builds a kernel with the DE structure (Sun/EMB/Mercury bary → SSB, Moon/Earth → EMB).
@@ -526,7 +591,15 @@ mod tests {
             move |et: f64| km(kk.state(b, et_to_jd(et)).unwrap())
         };
         let sun = SpkType2Segment::fit(10, 0, init, 16.0 * day, 8, 11, bary(Body::Sun));
-        let emb = SpkType2Segment::fit(3, 0, init, 16.0 * day, 8, 13, bary(Body::EarthMoonBarycenter));
+        let emb = SpkType2Segment::fit(
+            3,
+            0,
+            init,
+            16.0 * day,
+            8,
+            13,
+            bary(Body::EarthMoonBarycenter),
+        );
         let mer = SpkType2Segment::fit(1, 0, init, 8.0 * day, 16, 13, bary(Body::Mercury));
         let mu = crate::constants::EMRAT;
         let moon = SpkType2Segment::fit(301, 3, init, 4.0 * day, 32, 13, move |et| {
@@ -544,14 +617,22 @@ mod tests {
         assert_eq!(bytes.len() % RECORD, 0);
         let mut spk = SpkFile::from_bytes(bytes).unwrap();
         assert_eq!(spk.segments().len(), 5);
-        assert_eq!(spk.segments()[1].degree(), 13);
+        assert_eq!(spk.segments()[1].degree(), Some(13));
         let mut kep = KeplerPlanets;
         for jd in [2_451_500.0, 2_451_545.3, 2_451_600.77, 2_451_627.9] {
             for b in [Body::Sun, Body::EarthMoonBarycenter, Body::Mercury] {
                 let s = PlanetaryEphemeris::state(&mut spk, b, jd).unwrap();
                 let e = kep.state(b, jd).unwrap();
-                assert!((s.pos - e.pos).norm() < 1e-11, "{b:?} pos {:e}", (s.pos - e.pos).norm());
-                assert!((s.vel - e.vel).norm() < 1e-10, "{b:?} vel {:e}", (s.vel - e.vel).norm());
+                assert!(
+                    (s.pos - e.pos).norm() < 1e-11,
+                    "{b:?} pos {:e}",
+                    (s.pos - e.pos).norm()
+                );
+                assert!(
+                    (s.vel - e.vel).norm() < 1e-10,
+                    "{b:?} vel {:e}",
+                    (s.vel - e.vel).norm()
+                );
             }
             // Geocentric Moon = 301 − 399 (both about EMB).
             let m = PlanetaryEphemeris::state(&mut spk, Body::Moon, jd).unwrap();
@@ -572,5 +653,63 @@ mod tests {
         let mut bytes = synthetic_kernel();
         bytes.truncate(3000);
         assert!(SpkFile::from_bytes(bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_overflowing_and_nan_directory_and_non_type2_degree() {
+        // Unsupported SPK segment type returns None rather than underflowing rsize - 2.
+        let non_t2 = SpkSegment {
+            start_et: 0.0,
+            end_et: 1.0,
+            target: 1,
+            center: 0,
+            frame: 1,
+            data_type: 13,
+            begin: 257,
+            end: 260,
+            init: 0.0,
+            intlen: 0.0,
+            rsize: 0,
+            n_records: 0,
+        };
+        assert_eq!(non_t2.degree(), None);
+
+        // Craft a minimal 3-record DAF/SPK whose Type 2 directory has RSIZE * N == 2^64 (mod 2^64 == 0)
+        // or INTLEN == NaN; both must be rejected cleanly without panicking or allocating 16 TiB.
+        let craft = |intlen: f64, rsize: f64, nrec: f64| -> Vec<u8> {
+            let mut b = vec![0u8; 3 * RECORD];
+            b[..7].copy_from_slice(b"DAF/SPK");
+            b[8..12].copy_from_slice(&2_i32.to_le_bytes());
+            b[12..16].copy_from_slice(&6_i32.to_le_bytes());
+            b[76..80].copy_from_slice(&2_i32.to_le_bytes());
+            b[88..96].copy_from_slice(b"LTL-IEEE");
+            // Summary record #2: next=0, prev=0, nsum=1
+            b[RECORD + 16..RECORD + 24].copy_from_slice(&1.0_f64.to_le_bytes());
+            let base = RECORD + 24;
+            b[base..base + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+            b[base + 8..base + 16].copy_from_slice(&1.0_f64.to_le_bytes());
+            let ints = [1_i32, 0, 1, 2, 257, 260];
+            for (k, v) in ints.iter().enumerate() {
+                b[base + 16 + 4 * k..base + 20 + 4 * k].copy_from_slice(&v.to_le_bytes());
+            }
+            // Directory at words 257..=260 -> byte offset 256 * 8 = 2048 (record #3)
+            let dir = 2 * RECORD;
+            b[dir..dir + 8].copy_from_slice(&0.0_f64.to_le_bytes());
+            b[dir + 8..dir + 16].copy_from_slice(&intlen.to_le_bytes());
+            b[dir + 16..dir + 24].copy_from_slice(&rsize.to_le_bytes());
+            b[dir + 24..dir + 32].copy_from_slice(&nrec.to_le_bytes());
+            b
+        };
+        // 2^41 * 2^23 == 2^64 (wraps to 0 in u64 without checked_mul)
+        assert!(
+            SpkFile::from_bytes(craft(1.0, (1_u64 << 41) as f64, (1_u64 << 23) as f64)).is_err()
+        );
+        // NaN INTLEN on an otherwise valid 1-record segment
+        let mut valid = synthetic_kernel();
+        let spk = SpkFile::from_bytes(valid.clone()).unwrap();
+        let end0 = spk.segments()[0].end as usize;
+        let intlen_off = (end0 - 4) * 8 + 8;
+        valid[intlen_off..intlen_off + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        assert!(SpkFile::from_bytes(valid).is_err());
     }
 }

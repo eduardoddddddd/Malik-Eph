@@ -2,28 +2,32 @@
 //! `malik-eph-packer` command line.
 //!
 //! ```text
+//! malik-eph-packer build-pack --spk <kernel.bsp> [--spk <part2.bsp>] [--horizons-dir <dir>]
+//!                             [--start-year <yr> | --start-jd <jd>]
+//!                             [--end-year <yr>   | --end-jd <jd>]
+//!                             [--encoding quantized|float64] --output <archive.meph>
 //! malik-eph-packer fetch-validation [--out tests/fixtures/nasa_horizons_validation.json]
 //! malik-eph-packer validate-de440s  [--cache data/cache] [--fixture <json>] [--max-arcsec 0.02]
 //! ```
-//!
-//! `fetch-validation` downloads the massive NASA JPL Horizons fixture (vectors + apparent
-//! places of Sun, Moon, Mercury .. Pluto, Chiron, Ceres, Pallas, Juno and Vesta).
-//! `validate-de440s` downloads the official NASA `de440s.bsp` into the cache (git-ignored),
-//! re-packs it into `de440s.meph` and checks every apparent place of the fixture inside the
-//! kernel span (equatorial and tropical ecliptic of date) against Horizons.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use malik_eph_core::Body;
-use malik_eph_format::MephReader;
-use malik_eph_packer::constants::body_name;
+use malik_eph_format::{Encoding, MephReader};
+use malik_eph_packer::constants::{body_name, EMRAT, JD_J2000, MINOR_BODIES, PLANETARY_BODIES};
+use malik_eph_packer::horizons::parse_vectors;
+use malik_eph_packer::pack::{
+    fit_body, pack_planetary, propagate_minor_bodies, table_quality, write_meph, MinorBodyJob,
+};
 use malik_eph_packer::reference::verify_pack;
 use malik_eph_packer::validation::{
     compare_apparent, de440s, fetch_validation_fixture, frame_fits, summarize, ValidationFixture,
     APPARENT_BODIES,
 };
-use malik_eph_packer::{PackerError, Result};
+use malik_eph_packer::{PackerError, PlanetaryEphemeris, PosVel, Result, SpkFile, TabulatedStates};
 
 const DEFAULT_FIXTURE: &str = "tests/fixtures/nasa_horizons_validation.json";
 
@@ -33,6 +37,268 @@ fn arg(args: &[String], name: &str) -> Option<String> {
         .and_then(|i| args.get(i + 1).cloned())
 }
 
+fn args_multi(args: &[String], name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < args.len() {
+        if args[i] == name {
+            out.push(args[i + 1].clone());
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Cascade of one or more `.bsp` files (e.g. `de441_part-1.bsp` + `de441_part-2.bsp`).
+struct SpkCascade {
+    files: Vec<SpkFile<BufReader<File>>>,
+}
+
+impl SpkCascade {
+    fn open(paths: &[PathBuf]) -> Result<Self> {
+        if paths.is_empty() {
+            return Err(PackerError::Argument(
+                "build-pack requires at least one --spk <path.bsp>".into(),
+            ));
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for p in paths {
+            let mut spk = SpkFile::open(p)?;
+            spk.set_emrat(EMRAT);
+            files.push(spk);
+        }
+        Ok(Self { files })
+    }
+}
+
+impl PlanetaryEphemeris for SpkCascade {
+    fn state(&mut self, body: Body, jd: f64) -> Result<PosVel> {
+        let mut last_err = None;
+        for f in &mut self.files {
+            match f.state(body, jd) {
+                Ok(s) => return Ok(s),
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or(PackerError::Coverage {
+            what: format!("{body:?}"),
+            jd,
+        }))
+    }
+
+    fn emrat(&self) -> f64 {
+        EMRAT
+    }
+
+    fn coverage(&self, body: Body) -> Option<(f64, f64)> {
+        self.files
+            .iter()
+            .filter_map(|f| f.coverage(body))
+            .fold(None, |acc, (a, b)| match acc {
+                None => Some((a, b)),
+                Some((lo, hi)) => Some((lo.min(a), hi.max(b))),
+            })
+    }
+}
+
+/// Approximate January 1 00:00 TDB Julian Date for an astronomical year (`--start-year`/`--end-year`).
+fn year_to_jd(year: f64) -> f64 {
+    JD_J2000 - 0.5 + (year - 2000.0) * 365.25
+}
+
+fn load_horizons_tables(dir: &Path) -> Result<Vec<(Body, TabulatedStates)>> {
+    let entries = [
+        (Body::Chiron, "chiron"),
+        (Body::Ceres, "ceres"),
+        (Body::Pallas, "pallas"),
+        (Body::Juno, "juno"),
+        (Body::Vesta, "vesta"),
+    ];
+    let read_dir =
+        std::fs::read_dir(dir).map_err(|e| PackerError::Io(format!("{}: {e}", dir.display())))?;
+    let files: Vec<PathBuf> = read_dir
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| p.is_file())
+        .collect();
+
+    let mut out = Vec::new();
+    for (body, prefix) in entries {
+        let Some(path) = files.iter().find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().starts_with(prefix))
+        }) else {
+            continue;
+        };
+        let txt = std::fs::read_to_string(path)
+            .map_err(|e| PackerError::Io(format!("{}: {e}", path.display())))?;
+        let rows = parse_vectors(&txt)?
+            .into_iter()
+            .map(|r| (r.jd_tdb, r.state))
+            .collect();
+        let table = TabulatedStates::new(rows)?;
+        println!(
+            "Loaded Horizons table for {:?} from {} ({} rows, JD {:.1}..{:.1})",
+            body,
+            path.display(),
+            table.len(),
+            table.span().0,
+            table.span().1
+        );
+        out.push((body, table));
+    }
+    Ok(out)
+}
+
+fn build_pack(args: &[String]) -> Result<()> {
+    let spk_paths: Vec<PathBuf> = args_multi(args, "--spk")
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let out_path = PathBuf::from(
+        arg(args, "--output")
+            .or_else(|| arg(args, "--out"))
+            .ok_or_else(|| PackerError::Argument("missing --output <path.meph>".into()))?,
+    );
+    let encoding = match arg(args, "--encoding").as_deref().unwrap_or("quantized") {
+        "quantized" | "i32" => Encoding::QuantizedI32,
+        "float64" | "f64" => Encoding::Float64,
+        other => {
+            return Err(PackerError::Argument(format!(
+                "unknown --encoding `{other}` (expected `quantized` or `float64`)"
+            )))
+        }
+    };
+
+    let mut cascade = SpkCascade::open(&spk_paths)?;
+    let (mut spk_lo, mut spk_hi) = (f64::NEG_INFINITY, f64::INFINITY);
+    for b in PLANETARY_BODIES {
+        let (a, z) = cascade.coverage(b).ok_or_else(|| PackerError::Coverage {
+            what: format!("{b:?} in SPK inputs"),
+            jd: 0.0,
+        })?;
+        spk_lo = spk_lo.max(a);
+        spk_hi = spk_hi.min(z);
+    }
+
+    let parse_f64 = |flag: &str| -> Result<Option<f64>> {
+        arg(args, flag)
+            .map(|s| {
+                s.parse::<f64>()
+                    .map_err(|_| PackerError::Argument(format!("{flag} {s}")))
+            })
+            .transpose()
+    };
+    let req_lo = parse_f64("--start-jd")?
+        .or_else(|| parse_f64("--start-year").ok().flatten().map(year_to_jd))
+        .unwrap_or(spk_lo);
+    let req_hi = parse_f64("--end-jd")?
+        .or_else(|| parse_f64("--end-year").ok().flatten().map(year_to_jd))
+        .unwrap_or(spk_hi);
+    let lo = req_lo.max(spk_lo);
+    let hi = req_hi.min(spk_hi);
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return Err(PackerError::Argument(format!(
+            "empty effective packing window [{lo}, {hi}] (SPK common span is [{spk_lo}, {spk_hi}])"
+        )));
+    }
+
+    println!(
+        "Packing 11 planetary bodies over JD {lo:.2} .. {hi:.2} ({:.1} yrs, encoding={encoding:?})...",
+        (hi - lo) / 365.25
+    );
+    let chunk_days = 36_525.0;
+    let mut segs = pack_planetary(
+        &mut cascade,
+        &PLANETARY_BODIES,
+        lo,
+        hi,
+        table_quality(),
+        chunk_days,
+    )?;
+
+    if let Some(hdir) = arg(args, "--horizons-dir") {
+        let tables = load_horizons_tables(Path::new(&hdir))?;
+        if !tables.is_empty() {
+            let all_inside_tables = tables
+                .iter()
+                .all(|(_, t)| lo >= t.span().0 && hi <= t.span().1);
+            if all_inside_tables {
+                println!("Window lies inside Horizons observational arc; fitting minor bodies directly...");
+                for (body, table) in &tables {
+                    let mut t = lo;
+                    while t < hi {
+                        let t1 = (t + chunk_days).min(hi);
+                        segs.push(fit_body(
+                            |jd| Ok(table.interpolate(jd)?.pos),
+                            *body,
+                            table_quality(),
+                            t,
+                            t1,
+                        )?);
+                        t = t1;
+                    }
+                }
+            } else {
+                // Propagate outside the Horizons observational arc using IAS15 1PN N-body integration.
+                // Leave a 2-day safety margin inside SPK perturber bounds for IAS15 Radau nodes.
+                let prop_lo = lo.max(spk_lo + 2.0);
+                let prop_hi = hi.min(spk_hi - 2.0);
+                let tbl_lo = tables
+                    .iter()
+                    .map(|(_, t)| t.span().0)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let tbl_hi = tables
+                    .iter()
+                    .map(|(_, t)| t.span().1)
+                    .fold(f64::INFINITY, f64::min);
+                let ja = tbl_lo.max(prop_lo);
+                let jb = tbl_hi.min(prop_hi);
+                let mut start_states = Vec::new();
+                let mut end_states = Vec::new();
+                for &b in &MINOR_BODIES {
+                    if let Some((_, t)) = tables.iter().find(|(tb, _)| *tb == b) {
+                        start_states.push((b, t.interpolate(ja)?));
+                        end_states.push((b, t.interpolate(jb)?));
+                    }
+                }
+                println!(
+                    "Propagating {} minor bodies with IAS15 1PN over JD {prop_lo:.2} .. {prop_hi:.2} (anchors {ja:.1}, {jb:.1})...",
+                    start_states.len()
+                );
+                let job = MinorBodyJob {
+                    anchor_start: (ja, start_states),
+                    anchor_end: (jb, end_states),
+                    observational: tables,
+                    window: (prop_lo, prop_hi),
+                    chunk_days,
+                };
+                segs.extend(propagate_minor_bodies(&mut cascade, &job)?);
+            }
+        }
+    }
+
+    let bytes = write_meph(&segs, EMRAT, encoding)?;
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(&out_path, &bytes)?;
+    let reader = MephReader::new(&bytes)?;
+    println!(
+        "Wrote {} ({:.2} MB, {} segments, JD {:.2} .. {:.2})",
+        out_path.display(),
+        bytes.len() as f64 / (1024.0 * 1024.0),
+        reader.segments().len(),
+        reader.start_jd(),
+        reader.end_jd()
+    );
+    Ok(())
+}
+
 fn fetch(args: &[String]) -> Result<()> {
     let out = PathBuf::from(arg(args, "--out").unwrap_or_else(|| DEFAULT_FIXTURE.into()));
     let fx = fetch_validation_fixture(|m| println!("{m}"))?;
@@ -40,7 +306,6 @@ fn fetch(args: &[String]) -> Result<()> {
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // One body record per line keeps the diff readable.
     let json = json.replace("},{\"body\"", "},\n{\"body\"");
     std::fs::write(&out, json + "\n")?;
     println!(
@@ -56,7 +321,10 @@ fn validate(args: &[String]) -> Result<bool> {
     let cache = PathBuf::from(arg(args, "--cache").unwrap_or_else(|| "data/cache".into()));
     let fixture = PathBuf::from(arg(args, "--fixture").unwrap_or_else(|| DEFAULT_FIXTURE.into()));
     let max_arcsec: f64 = arg(args, "--max-arcsec")
-        .map(|s| s.parse().map_err(|_| PackerError::Argument(format!("--max-arcsec {s}"))))
+        .map(|s| {
+            s.parse()
+                .map_err(|_| PackerError::Argument(format!("--max-arcsec {s}")))
+        })
         .transpose()?
         .unwrap_or(0.02);
     let bsp = cache.join("de440s.bsp");
@@ -66,19 +334,31 @@ fn validate(args: &[String]) -> Result<bool> {
     let bytes = pack_cached(&bsp, &meph_path)?;
     let pack = MephReader::new(&bytes)?;
     let (lo, hi) = (pack.start_jd(), pack.end_jd());
-    println!("{}: {} bytes, JD {lo} .. {hi}", meph_path.display(), bytes.len());
+    println!(
+        "{}: {} bytes, JD {lo} .. {hi}",
+        meph_path.display(),
+        bytes.len()
+    );
 
     let fx = ValidationFixture::load(&fixture)?;
-    // Light-time margin: Pluto ≈ 0.3 d.
     let inside = |_: Body, jd: f64| jd > lo + 2.0 && jd < hi - 2.0;
     let checks = compare_apparent(&pack, &fx, &APPARENT_BODIES, inside);
     println!("\n1) Absolute apparent places of date vs Horizons (arcsec, diagnostic):");
-    println!("{:<8} {:>6} {:>12} {:>12} {:>12}", "body", "n", "max RA/Dec", "max λ/β", "rms RA/Dec");
+    println!(
+        "{:<8} {:>6} {:>12} {:>12} {:>12}",
+        "body", "n", "max RA/Dec", "max λ/β", "rms RA/Dec"
+    );
     for (body, n, eq, ecl, rms) in summarize(&checks) {
-        println!("{:<8} {n:>6} {eq:>12.5} {ecl:>12.5} {rms:>12.5}", body_name(body));
+        println!(
+            "{:<8} {n:>6} {eq:>12.5} {ecl:>12.5} {rms:>12.5}",
+            body_name(body)
+        );
     }
     let max_dist = checks.iter().map(|c| c.distance_rel).fold(0.0, f64::max);
-    println!("{} places, max relative distance error {max_dist:.2e}", checks.len());
+    println!(
+        "{} places, max relative distance error {max_dist:.2e}",
+        checks.len()
+    );
 
     let fits = frame_fits(&pack, &fx, &APPARENT_BODIES, 10, |jd| inside(Body::Sun, jd));
     let max_rot = fits.iter().map(|f| f.rotation_arcsec).fold(0.0, f64::max);
@@ -99,7 +379,11 @@ fn validate(args: &[String]) -> Result<bool> {
         let max = res.iter().copied().fold(0.0, f64::max);
         let flag = if max < max_arcsec { "" } else { "  <-- FAIL" };
         ok &= flag.is_empty();
-        println!("   {:<8} {:>6} max {max:.5}{flag}", body_name(body), res.len());
+        println!(
+            "   {:<8} {:>6} max {max:.5}{flag}",
+            body_name(body),
+            res.len()
+        );
     }
 
     let rows = verify_pack(&pack, &fx.as_reference_fixture());
@@ -124,7 +408,6 @@ fn validate(args: &[String]) -> Result<bool> {
     Ok(ok)
 }
 
-/// Re-packs `bsp` into `meph` unless a pack newer than the kernel already exists.
 fn pack_cached(bsp: &Path, meph: &Path) -> Result<Vec<u8>> {
     let fresh = match (std::fs::metadata(bsp), std::fs::metadata(meph)) {
         (Ok(b), Ok(m)) => match (b.modified(), m.modified()) {
@@ -143,15 +426,19 @@ fn pack_cached(bsp: &Path, meph: &Path) -> Result<Vec<u8>> {
 
 fn usage() {
     eprintln!(
-        "usage:\n  malik-eph-packer fetch-validation [--out {DEFAULT_FIXTURE}]\n  \
-         malik-eph-packer validate-de440s [--cache data/cache] [--fixture {DEFAULT_FIXTURE}] \
-         [--max-arcsec 0.02]"
+        "usage:\n  \
+         malik-eph-packer build-pack --spk <kernel.bsp> [--spk <part2.bsp>] [--horizons-dir <dir>]\n                              \
+         [--start-year <yr> | --start-jd <jd>] [--end-year <yr> | --end-jd <jd>]\n                              \
+         [--encoding quantized|float64] --output <archive.meph>\n  \
+         malik-eph-packer fetch-validation [--out {DEFAULT_FIXTURE}]\n  \
+         malik-eph-packer validate-de440s [--cache data/cache] [--fixture {DEFAULT_FIXTURE}] [--max-arcsec 0.02]"
     );
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("build-pack") => build_pack(&args).map(|()| true),
         Some("fetch-validation") => fetch(&args).map(|()| true),
         Some("validate-de440s") => validate(&args),
         _ => {

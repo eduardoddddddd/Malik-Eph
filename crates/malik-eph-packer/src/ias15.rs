@@ -224,7 +224,21 @@ impl Ias15 {
                 "IAS15 needs equally sized, non-empty position/velocity arrays".into(),
             ));
         }
-        if !(cfg.epsilon > 0.0 && cfg.max_dt > 0.0 && cfg.initial_dt != 0.0) {
+        if !(t0.is_finite()
+            && cfg.epsilon.is_finite()
+            && cfg.epsilon > 0.0
+            && cfg.min_dt.is_finite()
+            && cfg.min_dt > 0.0
+            && cfg.max_dt.is_finite()
+            && cfg.max_dt >= cfg.min_dt
+            && cfg.initial_dt.is_finite()
+            && cfg.initial_dt != 0.0
+            && cfg.safety.is_finite()
+            && cfg.safety > 0.0
+            && cfg.safety < 1.0
+            && x.iter().all(|v| v.is_finite())
+            && v.iter().all(|v| v.is_finite()))
+        {
             return Err(PackerError::Argument("invalid IAS15 configuration".into()));
         }
         let h = radau_nodes();
@@ -321,6 +335,11 @@ impl Ias15 {
         let c = self.c;
         let mut a = vec![0.0; 8 * n];
         acc.eval(self.t, &self.x, &self.v, &mut a[..n])?;
+        if !a[..n].iter().all(|v| v.is_finite()) {
+            return Err(PackerError::Numerical(
+                "IAS15 acceleration produced non-finite values".into(),
+            ));
+        }
         let mut b = self.b.clone();
         // g from the predicted b (back-substitution of the unit-triangular conversion).
         let mut g = vec![0.0; NB * n];
@@ -354,6 +373,11 @@ impl Ias15 {
                 }
                 let (head, tail) = a.split_at_mut(j * n);
                 acc.eval(self.t + s * dt, &xs, &vs, &mut tail[..n])?;
+                if !tail[..n].iter().all(|v| v.is_finite()) {
+                    return Err(PackerError::Numerical(
+                        "IAS15 acceleration produced non-finite values".into(),
+                    ));
+                }
                 for i in 0..n {
                     // Newton divided difference g_j = a[h_0..h_j].
                     let mut gj = (tail[i] - head[i]) / h[j];
@@ -400,10 +424,13 @@ impl Ias15 {
             dt / self.cfg.safety
         };
         if !dt_new.is_finite() {
-            return Err(PackerError::Numerical("IAS15 step size is not finite".into()));
+            return Err(PackerError::Numerical(
+                "IAS15 step size is not finite".into(),
+            ));
         }
         let cap = self.cfg.max_dt.min(dt.abs() / self.cfg.safety);
-        dt_new = dt_new.signum() * dt_new.abs().clamp(self.cfg.min_dt, cap);
+        let lo = self.cfg.min_dt.min(cap);
+        dt_new = dt_new.signum() * dt_new.abs().clamp(lo, cap);
         if dt_new.abs() < self.cfg.safety * dt.abs() && dt.abs() > self.cfg.min_dt {
             self.b = b;
             self.rescale_b(dt_new / dt);
@@ -500,7 +527,11 @@ mod tests {
         let s = 0.37;
         for (k, row) in c.iter().enumerate() {
             let direct: f64 = (0..k).map(|j| s - h[j]).product();
-            let expanded: f64 = row.iter().enumerate().map(|(m, v)| v * s.powi(m as i32)).sum();
+            let expanded: f64 = row
+                .iter()
+                .enumerate()
+                .map(|(m, v)| v * s.powi(m as i32))
+                .sum();
             assert!((direct - expanded).abs() < 1e-15);
         }
     }
@@ -532,5 +563,33 @@ mod tests {
         // Backwards to the start recovers the initial condition.
         it.integrate_to(&mut ode, 0.0, |_| {}).unwrap();
         assert!((it.positions()[0] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn short_final_step_and_nan_acceleration_are_safe() {
+        // Sub-min_dt integration span must not panic inside clamp().
+        let mut ode = |_t: f64, x: &[f64], _v: &[f64], a: &mut [f64]| -> Result<()> {
+            a[0] = -x[0];
+            Ok(())
+        };
+        let mut it = Ias15::new(0.0, vec![1.0], vec![0.0], Ias15Config::default()).unwrap();
+        it.integrate_to(&mut ode, 1e-10, |_| {}).unwrap();
+        assert!((it.positions()[0] - 1.0).abs() < 1e-14);
+
+        // Invalid config (max_dt < min_dt) rejected upfront.
+        let bad_cfg = Ias15Config {
+            min_dt: 1.0,
+            max_dt: 0.5,
+            ..Ias15Config::default()
+        };
+        assert!(Ias15::new(0.0, vec![1.0], vec![0.0], bad_cfg).is_err());
+
+        // NaN acceleration must return Err rather than silently producing NaN positions.
+        let mut nan_ode = |_t: f64, _x: &[f64], _v: &[f64], a: &mut [f64]| -> Result<()> {
+            a[0] = f64::NAN;
+            Ok(())
+        };
+        let mut it2 = Ias15::new(0.0, vec![1.0], vec![0.0], Ias15Config::default()).unwrap();
+        assert!(it2.integrate_to(&mut nan_ode, 1.0, |_| {}).is_err());
     }
 }

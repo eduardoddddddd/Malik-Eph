@@ -146,8 +146,12 @@ impl<S: EphemerisSource + ?Sized> Events<'_, S> {
         let mut a = 0.0;
         let mut va = speed(a)?;
         let mut last = -1.0;
+        let (min_step, max_step) = match body {
+            Body::TrueNode | Body::OsculatingLilith => (0.05, 0.2),
+            _ => (0.25, 2.0),
+        };
         loop {
-            let b = (a + (va.abs() * 4.0).clamp(0.25, 2.0)).min(end);
+            let b = (a + (va.abs() * 4.0).clamp(min_step, max_step)).min(end);
             let vb = speed(b)?;
             if crosses(va, vb) {
                 let t = root(a, b, speed)?;

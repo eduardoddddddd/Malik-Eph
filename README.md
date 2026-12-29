@@ -59,7 +59,7 @@ Most commercial and open-source astrology or astronomy apps face a hard licensin
   - `MeanNode` & `TrueNode` (osculating instantaneous lunar orbital angular momentum vector $\mathbf{r} \times \mathbf{v}$).
   - `MeanLilith` (Meeus/Chapront mean lunar apogee rigorously projected onto the true ecliptic of date with analytical velocity) & `OsculatingLilith` (instantaneous Laplace-Runge-Lenz eccentricity vector).
 - **Centaurs & Major Asteroids:** **`2060 Chiron`**, **`1 Ceres`**, **`2 Pallas`**, **`3 Juno`**, **`4 Vesta`** (and `5145 Pholus`), carrying explicit provenance flags (`Observational`, `NumericalIntegration`, or `ChaoticExtrapolation` beyond Chiron's ~700 CE Lyapunov horizon).
-- **64 IAU / Hipparcos 3D Fixed Stars:** Propagated with full 6-parameter uniform space motion ($\alpha, \delta, \mu_{\alpha*}, \mu_\delta, \varpi, v_r$) and differential Rømer light-time (Butkevich & Lindegren 2014), annual parallax, solar Shapiro deflection, and relativistic aberration (`Regulus`, `Spica`, `Aldebaran`, `Antares`, `Fomalhaut`, `Sirius`, `Algol`, `Alcyone`, `Vega`, `Arcturus`, etc.).
+- **64 IAU / Hipparcos 3D Fixed Stars:** Propagated with full 6-parameter uniform space motion ($\alpha, \delta, \mu_{\alpha*}, \mu_\delta, \varpi, v_r$) and differential Rømer light-time (Butkevich & Lindegren 2014), annual parallax, solar Shapiro deflection, and relativistic aberration (`Regulus`, `Spica`, `Aldebaran`, `Antares`, `Fomalhaut`, `Sirius`, `Algol`, `Alcyone`, `Vega`, `Arcturus`, etc.; full catalogue provenance and credits in [`crates/malik-eph/STARS.md`](crates/malik-eph/STARS.md)).
 
 ### Coordinate Frames & 12 Sidereal Ayanamsas
 - **Coordinate Frames:** `EclipticTropicalOfDate` (apparent geocentric true ecliptic & equinox of date), `EquatorialOfDate` (apparent RA/Dec of date), and astrometric `Icrs`.
@@ -113,11 +113,11 @@ flowchart TD
 
 Just like legacy libraries load `.se1` files from an `ephe/` folder, **Malik-Eph** reads compact, `CRC32`-verified **`.meph`** Chebyshev archives. Because `Ephemeris::from_paths` and `malik_eph_open_paths` support **priority cascades**, you can bundle a tiny modern pack inside your mobile app and optionally attach the full 8,000-year historical pack on desktop or on demand:
 
-| Pack Profile | NASA Source Kernel | Epoch Coverage | Typical `.meph` Size (`QuantizedI32`) | Recommended Use |
+| Pack Profile | NASA Source Kernel | Epoch Coverage | Measured `.meph` Size (`QuantizedI32`, 16 bodies) | Recommended Use |
 | :--- | :--- | :---: | :---: | :--- |
-| **Compact Modern** | `de440s.bsp` (31 MB raw) + Horizons/IAS15 | **1849 – 2150 CE** (300 yrs) | **~8 – 12 MB** | Ultra-light iOS / Web / Watch apps |
-| **App Store Standard** | `de440.bsp` (114 MB raw) + Horizons/IAS15 | **1550 – 2650 CE** (1,100 yrs) | **~25 – 40 MB** | Commercial iOS, iPadOS & macOS apps |
-| **Full Historical** | `de441_part-1/2.bsp` (3.1 GB raw) + IAS15 | **4000 BCE – 4000 CE** (8,000 yrs) | **~180 – 250 MB** | Desktop Pro, historical research & servers |
+| **Compact Modern** | `de440s.bsp` (31 MB raw) + Horizons | **1849 – 2150 CE** (300 yrs) | **19.8 MB** | App Store iOS / iPadOS / Web / Mobile apps |
+| **Extended 11-Century** | `de440.bsp` (114 MB raw) + Horizons/IAS15 | **1550 – 2650 CE** (1,100 yrs) | **72.5 MB** | macOS / Windows / Desktop commercial apps |
+| **Full Historical** | `de441_part-1/2.bsp` (3.1 GB raw) + IAS15 | **4000 BCE – 4000 CE** (8,000 yrs) | **~480 MB** | Historical research, servers & on-demand pack |
 
 > **Note:** Calendar conversions (`julday` / `revjul`), sidereal time (`sidereal_time`), all **10 house systems** (`houses` / `houses_armc`), and **mean sidereal Ayanamsas** (`mean_ayanamsa_tt`) are purely analytical and require **no `.meph` file at all**.
 
@@ -127,21 +127,23 @@ Download public-domain NASA kernels from [`naif.jpl.nasa.gov/pub/naif/generic_ke
 
 ```bash
 # 1. Build App Store pack (1550–2650 CE, planets + Moon + Chiron + Ceres/Pallas/Juno/Vesta)
-cargo run --release -p malik-eph-packer -- \
+cargo run --release -p malik-eph-packer -- build-pack \
   --spk /path/to/de440.bsp \
   --horizons-dir /path/to/horizons \
-  --start-year 1550 --end-year 2650 \
   --encoding quantized \
   --output dist/malik_de440_1550_2650.meph
 
 # 2. Build Full 8,000-year Historical pack (-4000 to +4000) from DE441
-cargo run --release -p malik-eph-packer -- \
+cargo run --release -p malik-eph-packer -- build-pack \
   --spk /path/to/de441_part-1.bsp \
   --spk /path/to/de441_part-2.bsp \
   --horizons-dir /path/to/horizons \
   --start-year -4000 --end-year 4000 \
   --encoding quantized \
   --output dist/malik_de441_full_-4000_4000.meph
+
+# 3. Run massive 4,860-position NASA JPL Horizons validation suite (< 0.0012" physical accuracy)
+cargo run --release -p malik-eph-packer -- validate-de440s
 ```
 
 ---
