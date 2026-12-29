@@ -146,7 +146,7 @@ pub fn nutation_iau2000b(jd_tt: JulianDate) -> (f64, f64) {
 /// Angles (radians) and their time derivatives (radians per Julian century).
 pub(crate) fn nutation_series<const RATES: bool>(jd_tt: JulianDate) -> ((f64, f64), (f64, f64)) {
     let t = centuries_tt(jd_tt);
-    let a = DELAUNAY.map(|(c0,c1)| ((c0+c1*t) % TURNAS) * ARCSEC_TO_RAD);
+    let a = DELAUNAY.map(|(c0, c1)| ((c0 + c1 * t) % TURNAS) * ARCSEC_TO_RAD);
     let (mut dp_dt, mut de_dt) = (0.0, 0.0);
     let mut dp = 0.0;
     let mut de = 0.0;
@@ -165,8 +165,13 @@ pub(crate) fn nutation_series<const RATES: bool>(jd_tt: JulianDate) -> ((f64, f6
         dp += ps * s + term.pc * c;
         de += ec * c + term.es * s;
         if RATES {
-            let rate = term.n.iter().zip(DELAUNAY)
-                .map(|(&n, (_, slope))| f64::from(n) * slope).sum::<f64>() * ARCSEC_TO_RAD;
+            let rate = term
+                .n
+                .iter()
+                .zip(DELAUNAY)
+                .map(|(&n, (_, slope))| f64::from(n) * slope)
+                .sum::<f64>()
+                * ARCSEC_TO_RAD;
             dp_dt += term.pst * s + rate * (ps * c - term.pc * s);
             de_dt += term.ect * c + rate * (term.es * c - ec * s);
         }
@@ -176,8 +181,13 @@ pub(crate) fn nutation_series<const RATES: bool>(jd_tt: JulianDate) -> ((f64, f6
     let j2_rate = -2.7774e-6;
     let fp = 1.0 + 0.4697e-6 + j2_rate * t;
     let fe = 1.0 + j2_rate * t;
-    ((dpsi * fp, deps * fe),
-     (dp_dt * U2R * fp + dpsi * j2_rate, de_dt * U2R * fe + deps * j2_rate))
+    (
+        (dpsi * fp, deps * fe),
+        (
+            dp_dt * U2R * fp + dpsi * j2_rate,
+            de_dt * U2R * fe + deps * j2_rate,
+        ),
+    )
 }
 
 /// Alias of [`nutation_iau2000b`] (`(Δψ, Δε)` in radians, TT argument).

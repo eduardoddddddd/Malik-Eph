@@ -37,17 +37,28 @@ pub const MOON_MEAN_INCLINATION_DEG: f64 = 5.145_396_4;
 /// Horner evaluation of an angle in arcseconds and its derivative, returned in
 /// degrees and degrees per TT day.
 fn angle_rate(t: f64, coefficients: &[f64]) -> (f64, f64) {
-    let (a, da) = coefficients.iter().rev().fold((0.0, 0.0), |(a, da), &k| {
-        (a * t + k, da * t + a)
-    });
-    (wrap_deg_360(a / 3600.0), da / (3600.0 * malik_eph_core::DAYS_PER_JULIAN_CENTURY))
+    let (a, da) = coefficients
+        .iter()
+        .rev()
+        .fold((0.0, 0.0), |(a, da), &k| (a * t + k, da * t + a));
+    (
+        wrap_deg_360(a / 3600.0),
+        da / (3600.0 * malik_eph_core::DAYS_PER_JULIAN_CENTURY),
+    )
 }
 
 /// Mean ascending node Ω and its rate (deg, deg/day, mean equinox of date).
 pub fn mean_node_with_rate(jd_tt: JulianDate) -> (f64, f64) {
-    angle_rate(centuries_tt(jd_tt), &[
-        450_160.398_036, -6_962_890.543_1, 7.472_2, 0.007_702, -0.000_059_39,
-    ])
+    angle_rate(
+        centuries_tt(jd_tt),
+        &[
+            450_160.398_036,
+            -6_962_890.543_1,
+            7.472_2,
+            0.007_702,
+            -0.000_059_39,
+        ],
+    )
 }
 
 /// Mean longitude of the lunar ascending node Ω (deg, mean equinox of date).
@@ -58,9 +69,16 @@ pub fn mean_node_longitude_deg(jd_tt: JulianDate) -> f64 {
 // Argument of apogee ω = F − l + 180° (Simon et al. 1994). Subtract the
 // coefficients first to avoid subtracting two large lunar angles at distant epochs.
 fn apogee_argument(jd_tt: JulianDate) -> (f64, f64) {
-    angle_rate(centuries_tt(jd_tt), &[
-        497_911.277_196, 21_611_339.630_0, -44.630_4, -0.052_672, 0.000_248_87,
-    ])
+    angle_rate(
+        centuries_tt(jd_tt),
+        &[
+            497_911.277_196,
+            21_611_339.630_0,
+            -44.630_4,
+            -0.052_672,
+            0.000_248_87,
+        ],
+    )
 }
 
 /// Conventional unprojected mean longitude Ω + ω (deg, mean equinox of date).
@@ -78,7 +96,10 @@ pub fn mean_lilith_with_rate(jd_tt: JulianDate) -> (f64, f64) {
     let (s, x) = arg.to_radians().sin_cos();
     let ci = MOON_MEAN_INCLINATION_DEG.to_radians().cos();
     let y = ci * s;
-    (wrap_deg_360(node + y.atan2(x).to_degrees()), node_rate + arg_rate * ci / (x*x + y*y))
+    (
+        wrap_deg_360(node + y.atan2(x).to_degrees()),
+        node_rate + arg_rate * ci / (x * x + y * y),
+    )
 }
 
 /// Geometric geocentric lunar state `(r, v)` rotated to the true ecliptic and equinox of date.

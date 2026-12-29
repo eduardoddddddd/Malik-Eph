@@ -38,7 +38,9 @@ fn minor_body_propagation_matches_independent_horizons_states() {
             if jd == MINOR_ANCHOR_JD || !(MINOR_ARC_START..=MINOR_ARC_END).contains(&jd) {
                 continue;
             }
-            let Some(truth) = fx.state(body, jd) else { continue };
+            let Some(truth) = fx.state(body, jd) else {
+                continue;
+            };
             let ours = traj.state(body, jd).unwrap();
             let dp = (ours.pos - truth.pos).norm();
             let dist = truth.pos.norm();
@@ -64,7 +66,11 @@ fn minipack_reproduces_fixture_vectors() {
     let pack = MephReader::new(&bytes).unwrap();
 
     let rows = verify_pack(&pack, &fx);
-    assert_eq!(rows.len(), fx.barycentric_vectors.len(), "every vector covered");
+    assert_eq!(
+        rows.len(),
+        fx.barycentric_vectors.len(),
+        "every vector covered"
+    );
     for r in &rows {
         println!(
             "{:?} JD {}: dr = {:.2e} AU, dv = {:.2e} AU/d ({:?})",
@@ -72,8 +78,20 @@ fn minipack_reproduces_fixture_vectors() {
         );
         assert_eq!(r.quality, QualityFlag::Observational);
         // ≈ 1.5 m in position, the floor set by f64 Julian-Date node times.
-        assert!(r.pos_err_au < 1e-11, "{:?} {} pos {:e}", r.body, r.jd_tdb, r.pos_err_au);
-        assert!(r.vel_err_au_d < 1e-10, "{:?} {} vel {:e}", r.body, r.jd_tdb, r.vel_err_au_d);
+        assert!(
+            r.pos_err_au < 1e-11,
+            "{:?} {} pos {:e}",
+            r.body,
+            r.jd_tdb,
+            r.pos_err_au
+        );
+        assert!(
+            r.vel_err_au_d < 1e-10,
+            "{:?} {} vel {:e}",
+            r.body,
+            r.jd_tdb,
+            r.vel_err_au_d
+        );
     }
 
     // Quality flags of the continuous minor-body arc between the windows.
@@ -89,7 +107,9 @@ fn minipack_reproduces_fixture_vectors() {
 
 /// Parses Horizons `"YYYY-Mon-DD hh:mm[:ss.fff]"` (UT) into a Julian Date.
 fn parse_ut(s: &str) -> JulianDate {
-    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let clean = s.trim().trim_start_matches("A.D. ").trim();
     let (date, time) = clean.split_once(' ').unwrap();
     let mut d = date.split('-');
@@ -101,7 +121,14 @@ fn parse_ut(s: &str) -> JulianDate {
     let hh: f64 = t.next().unwrap().parse().unwrap();
     let mm: f64 = t.next().unwrap().parse().unwrap();
     let ss: f64 = t.next().map_or(0.0, |x| x.parse().unwrap());
-    calendar_to_jd(y, m, day, (hh * 3600.0 + mm * 60.0 + ss) / 86_400.0, CalendarMode::Auto).unwrap()
+    calendar_to_jd(
+        y,
+        m,
+        day,
+        (hh * 3600.0 + mm * 60.0 + ss) / 86_400.0,
+        CalendarMode::Auto,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -111,7 +138,9 @@ fn minipack_feeds_astrometry_with_horizons_distances() {
     let pack = MephReader::new(&bytes).unwrap();
     let mut checked = 0;
     for row in &fx.apparent_geocentric {
-        let Some(body) = body_from_name(&row.body) else { continue };
+        let Some(body) = body_from_name(&row.body) else {
+            continue;
+        };
         // Horizons observer tables label UT1 before 1962 and UTC from 1962 on.
         let ut = parse_ut(&row.date_ut);
         let jd_tt = if ut.as_f64() < 2_437_665.5 {
@@ -126,7 +155,11 @@ fn minipack_feeds_astrometry_with_horizons_distances() {
         println!("{body:?} {}: Δdistance = {err:.2e} AU", row.date_ut);
         // Horizons' distance is the light-time corrected range; modern UTC->TT is exact (< 2e-8 AU),
         // while pre-atomic 1650 UT1->TT carries ~1 s historical ΔT model difference (~2e-7 AU on fast Mercury).
-        let tol_au = if ut.as_f64() < 2_437_665.5 { 5e-7 } else { 2e-8 };
+        let tol_au = if ut.as_f64() < 2_437_665.5 {
+            5e-7
+        } else {
+            2e-8
+        };
         assert!(err < tol_au, "{body:?} {} Δ={err:e}", row.date_ut);
         checked += 1;
     }

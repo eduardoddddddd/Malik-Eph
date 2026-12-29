@@ -144,7 +144,11 @@ impl<E: PlanetaryEphemeris + ?Sized> Acceleration for NBodyForce<'_, E> {
             };
             if let Some((s, skip)) = sun {
                 for i in (0..np).filter(|&i| i != skip) {
-                    add3(a, i, schwarzschild_acceleration(v3(x, i) - s.pos, v3(v, i) - s.vel));
+                    add3(
+                        a,
+                        i,
+                        schwarzschild_acceleration(v3(x, i) - s.pos, v3(v, i) - s.vel),
+                    );
                 }
             }
         }
@@ -195,12 +199,23 @@ impl Trajectory {
                 jd,
             });
         }
-        let k = self.steps.partition_point(|s| s.lo() <= t).saturating_sub(1);
+        let k = self
+            .steps
+            .partition_point(|s| s.lo() <= t)
+            .saturating_sub(1);
         let st = &self.steps[k];
         let c = 3 * index;
         Ok(PosVel::new(
-            Vec3::new(st.position(c, t), st.position(c + 1, t), st.position(c + 2, t)),
-            Vec3::new(st.velocity(c, t), st.velocity(c + 1, t), st.velocity(c + 2, t)),
+            Vec3::new(
+                st.position(c, t),
+                st.position(c + 1, t),
+                st.position(c + 2, t),
+            ),
+            Vec3::new(
+                st.velocity(c, t),
+                st.velocity(c + 1, t),
+                st.velocity(c + 2, t),
+            ),
         ))
     }
 
@@ -210,7 +225,9 @@ impl Trajectory {
             .bodies
             .iter()
             .position(|b| *b == body)
-            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(body)))?;
+            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(
+                body,
+            )))?;
         self.state_of(i, jd)
     }
 }
@@ -253,7 +270,11 @@ impl Propagation {
 
     /// Integrates from `epoch_jd` to every target in `targets` (in either direction) and
     /// returns one dense trajectory spanning all of them.
-    pub fn run<E: PlanetaryEphemeris + ?Sized>(&self, eph: &mut E, targets: &[f64]) -> Result<Trajectory> {
+    pub fn run<E: PlanetaryEphemeris + ?Sized>(
+        &self,
+        eph: &mut E,
+        targets: &[f64],
+    ) -> Result<Trajectory> {
         if self.particles.is_empty() {
             return Err(PackerError::Argument("nothing to propagate".into()));
         }
@@ -308,7 +329,9 @@ mod tests {
         fn state(&mut self, body: Body, _jd: f64) -> Result<PosVel> {
             match body {
                 Body::Sun => Ok(PosVel::default()),
-                b => Err(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(b))),
+                b => Err(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(
+                    b,
+                ))),
             }
         }
         fn coverage(&self, _b: Body) -> Option<(f64, f64)> {
@@ -337,11 +360,20 @@ mod tests {
             config: Ias15Config::default(),
         };
         let n = (GM_SUN / (r * r * r)).sqrt();
-        let traj = p.run(&mut FixedSun, &[2_451_545.0 + 36_525.0, 2_451_545.0 - 3_652.5]).unwrap();
+        let traj = p
+            .run(
+                &mut FixedSun,
+                &[2_451_545.0 + 36_525.0, 2_451_545.0 - 3_652.5],
+            )
+            .unwrap();
         for dt in [-3_652.5, -100.25, 0.0, 777.7, 20_000.0, 36_525.0] {
             let s = traj.state(Body::Ceres, 2_451_545.0 + dt).unwrap();
             let expect = Vec3::new(r * (n * dt).cos(), r * (n * dt).sin(), 0.0);
-            assert!((s.pos - expect).norm() < 1e-10, "dt={dt}: {:e}", (s.pos - expect).norm());
+            assert!(
+                (s.pos - expect).norm() < 1e-10,
+                "dt={dt}: {:e}",
+                (s.pos - expect).norm()
+            );
         }
     }
 
@@ -376,7 +408,12 @@ mod tests {
         // Orbit-averaged osculating perihelion removes the short-period 1PN terms.
         let mean_angle = |traj: &Trajectory, from: f64| {
             (0..64)
-                .map(|k| lrl_angle(traj.state(Body::Mercury, from + period * k as f64 / 64.0).unwrap()))
+                .map(|k| {
+                    lrl_angle(
+                        traj.state(Body::Mercury, from + period * k as f64 / 64.0)
+                            .unwrap(),
+                    )
+                })
                 .sum::<f64>()
                 / 64.0
         };

@@ -102,7 +102,9 @@ impl SegmentEntry {
         }
         let span = end - start;
         if !span.is_finite() || span <= 0.0 {
-            return Err(EphError::InvalidArgument("segment span must be finite and positive"));
+            return Err(EphError::InvalidArgument(
+                "segment span must be finite and positive",
+            ));
         }
         let ratio = span / granule_days;
         if !ratio.is_finite() || ratio > f64::from(Self::MAX_GRANULES) {
@@ -272,7 +274,10 @@ mod tests {
         assert!(!SegmentEntry::covers_span(10.0, start, end, g));
 
         // Exact multiples do not gain a spurious extra granule.
-        assert_eq!(SegmentEntry::required_granules(0.0, 320.0, 32.0).unwrap(), 10);
+        assert_eq!(
+            SegmentEntry::required_granules(0.0, 320.0, 32.0).unwrap(),
+            10
+        );
         assert_eq!(SegmentEntry::required_granules(0.0, 1.0, 4.0).unwrap(), 1);
 
         // Quotients that round near an integer still cover the span.

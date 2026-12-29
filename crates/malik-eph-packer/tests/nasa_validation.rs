@@ -56,7 +56,9 @@ fn fixture_covers_every_body_and_era() {
     assert_eq!(fx.apparent_count(), 4860);
     assert_eq!(fx.vector_count(), 5206);
     for body in APPARENT_BODIES.into_iter().chain([Body::Earth]) {
-        let rec = fx.record(body).unwrap_or_else(|| panic!("{body:?} missing"));
+        let rec = fx
+            .record(body)
+            .unwrap_or_else(|| panic!("{body:?} missing"));
         let n = if is_minor(body) { 280 } else { 346 };
         assert_eq!(rec.vectors.len(), n, "{body:?} vectors");
         if body != Body::Earth {
@@ -71,7 +73,10 @@ fn fixture_covers_every_body_and_era() {
             assert!(lo < 2_306_000.0 && hi > 2_634_000.0, "{body:?} 1600..2500");
         } else {
             // −3000 .. +3000.
-            assert!(lo < 626_000.0 && hi > 2_816_000.0, "{body:?} span {lo}..{hi}");
+            assert!(
+                lo < 626_000.0 && hi > 2_816_000.0,
+                "{body:?} span {lo}..{hi}"
+            );
         }
     }
     // Mars .. Pluto in every era, with 220 epochs inside the de440s.bsp span.
@@ -99,8 +104,20 @@ fn window_pack_reproduces_every_jpl_vector() {
     for r in &rows {
         assert_eq!(r.quality, QualityFlag::Observational);
         // ≈ 1.5 m, the floor set by f64 Julian-Date node times.
-        assert!(r.pos_err_au < 1e-11, "{:?} {} pos {:e}", r.body, r.jd_tdb, r.pos_err_au);
-        assert!(r.vel_err_au_d < 1e-10, "{:?} {} vel {:e}", r.body, r.jd_tdb, r.vel_err_au_d);
+        assert!(
+            r.pos_err_au < 1e-11,
+            "{:?} {} pos {:e}",
+            r.body,
+            r.jd_tdb,
+            r.pos_err_au
+        );
+        assert!(
+            r.vel_err_au_d < 1e-10,
+            "{:?} {} vel {:e}",
+            r.body,
+            r.jd_tdb,
+            r.vel_err_au_d
+        );
         outer += usize::from(OUTER_PLANETS.contains(&r.body));
     }
     assert_eq!(outer, 6 * 346);
@@ -122,8 +139,15 @@ fn apparent_places_match_horizons_to_20_milliarcsec() {
     let fits = frame_fits(&pack, &fx, &APPARENT_BODIES, 10, |_| true);
     // Every epoch, both frames (equatorial and tropical ecliptic of date).
     assert_eq!(fits.len(), 2 * 346);
-    for frame in [CoordFrame::EquatorialOfDate, CoordFrame::EclipticTropicalOfDate] {
-        let n: usize = fits.iter().filter(|f| f.frame == frame).map(|f| f.residuals.len()).sum();
+    for frame in [
+        CoordFrame::EquatorialOfDate,
+        CoordFrame::EclipticTropicalOfDate,
+    ] {
+        let n: usize = fits
+            .iter()
+            .filter(|f| f.frame == frame)
+            .map(|f| f.residuals.len())
+            .sum();
         assert_eq!(n, fx.apparent_count(), "{frame:?}: every place checked");
     }
     let mut total = 0;
@@ -142,14 +166,25 @@ fn apparent_places_match_horizons_to_20_milliarcsec() {
     let checks = compare_apparent(&pack, &fx, &APPARENT_BODIES, |_, _| true);
     assert_eq!(checks.len(), 4860);
     for c in &checks {
-        assert!(c.distance_rel < 1e-8, "{:?} {} Δr/r = {:e}", c.body, c.jd_tt, c.distance_rel);
+        assert!(
+            c.distance_rel < 1e-8,
+            "{:?} {} Δr/r = {:e}",
+            c.body,
+            c.jd_tt,
+            c.distance_rel
+        );
         // The absolute error of date equals the common frame rotation (body independent).
         let rot = fits
             .iter()
             .find(|f| f.jd_tt == c.jd_tt && f.frame == CoordFrame::EquatorialOfDate)
             .unwrap()
             .rotation_arcsec;
-        assert!(c.equatorial_arcsec <= rot + MAX_ARCSEC, "{:?} {}", c.body, c.jd_tt);
+        assert!(
+            c.equatorial_arcsec <= rot + MAX_ARCSEC,
+            "{:?} {}",
+            c.body,
+            c.jd_tt
+        );
     }
 }
 
@@ -162,11 +197,22 @@ fn frame_rotation_is_the_precession_nutation_model_difference() {
     for f in &fits {
         let t = centuries(f.jd_tt);
         // IAU 1976 precession-rate error ≈ 0.3″/cy (plus nutation / bias offsets).
-        assert!(f.rotation_arcsec < 0.1 + 0.4 * t.abs(), "{} {:?}: {}", f.jd_tt, f.frame, f.rotation_arcsec);
+        assert!(
+            f.rotation_arcsec < 0.1 + 0.4 * t.abs(),
+            "{} {:?}: {}",
+            f.jd_tt,
+            f.frame,
+            f.rotation_arcsec
+        );
         // 1962-2027: Horizons applies IERS EOP pole corrections, only the equinox / bias
         // convention (≈ 0.05″) remains.
         if (2_437_665.5..2_461_771.5).contains(&f.jd_tt) {
-            assert!(f.rotation_arcsec < 0.08, "{}: {}", f.jd_tt, f.rotation_arcsec);
+            assert!(
+                f.rotation_arcsec < 0.08,
+                "{}: {}",
+                f.jd_tt,
+                f.rotation_arcsec
+            );
         }
     }
 }

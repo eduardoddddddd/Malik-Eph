@@ -225,7 +225,11 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
-    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
 
     #[inline]
     pub const fn new(x: f64, y: f64, z: f64) -> Self {
@@ -307,11 +311,7 @@ pub struct Mat3 {
 
 impl Mat3 {
     pub const IDENTITY: Self = Self {
-        m: [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ],
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
     };
 
     #[inline]
@@ -356,11 +356,7 @@ impl Mat3 {
     pub fn rot_x(angle_rad: f64) -> Self {
         let (s, c) = angle_rad.sin_cos();
         Self {
-            m: [
-                [1.0, 0.0, 0.0],
-                [0.0, c, s],
-                [0.0, -s, c],
-            ],
+            m: [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]],
         }
     }
 
@@ -369,11 +365,7 @@ impl Mat3 {
     pub fn rot_y(angle_rad: f64) -> Self {
         let (s, c) = angle_rad.sin_cos();
         Self {
-            m: [
-                [c, 0.0, -s],
-                [0.0, 1.0, 0.0],
-                [s, 0.0, c],
-            ],
+            m: [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c]],
         }
     }
 
@@ -382,11 +374,7 @@ impl Mat3 {
     pub fn rot_z(angle_rad: f64) -> Self {
         let (s, c) = angle_rad.sin_cos();
         Self {
-            m: [
-                [c, s, 0.0],
-                [-s, c, 0.0],
-                [0.0, 0.0, 1.0],
-            ],
+            m: [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]],
         }
     }
 }
@@ -444,7 +432,11 @@ pub struct HouseCusps {
 pub fn wrap_deg_360(deg: f64) -> f64 {
     let r = deg % 360.0;
     if r < 0.0 {
-        if r + 360.0 == 360.0 { 0.0 } else { r + 360.0 }
+        if r + 360.0 == 360.0 {
+            0.0
+        } else {
+            r + 360.0
+        }
     } else {
         r
     }
@@ -454,7 +446,11 @@ pub fn wrap_deg_360(deg: f64) -> f64 {
 #[inline]
 pub fn wrap_deg_signed_180(deg: f64) -> f64 {
     let r = wrap_deg_360(deg + 180.0) - 180.0;
-    if r == 180.0 { -180.0 } else { r }
+    if r == 180.0 {
+        -180.0
+    } else {
+        r
+    }
 }
 
 // ── Error Type ───────────────────────────────────────────────────────────────
@@ -482,7 +478,9 @@ impl fmt::Display for EphError {
             Self::InvalidGeographicCoordinates { lat_deg, lon_deg } => {
                 write!(f, "Invalid geographic coordinates ({lat_deg}, {lon_deg})")
             }
-            Self::ConvergenceFailure(ctx) => write!(f, "Numerical solver failed to converge: {ctx}"),
+            Self::ConvergenceFailure(ctx) => {
+                write!(f, "Numerical solver failed to converge: {ctx}")
+            }
             Self::InvalidArgument(msg) => write!(f, "Invalid argument: {msg}"),
         }
     }

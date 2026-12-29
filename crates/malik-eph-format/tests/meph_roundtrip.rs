@@ -306,7 +306,9 @@ fn multi_pack_cascade() {
         .state_with_emrat(Body::Mars, JulianDate::from_f64(JD_J2000 + 10.25))
         .unwrap();
     assert_eq!(em, EMRAT_DE441);
-    let (sv2, q2, em) = arch.state_with_emrat(Body::Mars, JulianDate::from_f64(jd)).unwrap();
+    let (sv2, q2, em) = arch
+        .state_with_emrat(Body::Mars, JulianDate::from_f64(jd))
+        .unwrap();
     assert_eq!(em, EMRAT_HISTORIC);
     assert_eq!(q2, q);
     assert_eq!(max_err(sv2.pos, sv.pos), 0.0);

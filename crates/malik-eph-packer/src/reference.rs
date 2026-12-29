@@ -121,8 +121,14 @@ impl Fixture {
 }
 
 /// Mars .. Pluto (system barycenters, as in JPL DE).
-pub const OUTER_PLANETS: [Body; 6] =
-    [Body::Mars, Body::Jupiter, Body::Saturn, Body::Uranus, Body::Neptune, Body::Pluto];
+pub const OUTER_PLANETS: [Body; 6] = [
+    Body::Mars,
+    Body::Jupiter,
+    Body::Saturn,
+    Body::Uranus,
+    Body::Neptune,
+    Body::Pluto,
+];
 
 /// Outer planets *without* JPL vectors at the epoch act on the local windows through the
 /// Keplerian model; those with vectors are integrated as particles.
@@ -171,8 +177,11 @@ fn local_window(fx: &Fixture, epoch: f64) -> Result<Option<Trajectory>> {
             ..Ias15Config::default()
         },
     };
-    prop.run(&mut KeplerPlanets, &[epoch - WINDOW_HALF_DAYS, epoch + WINDOW_HALF_DAYS])
-        .map(Some)
+    prop.run(
+        &mut KeplerPlanets,
+        &[epoch - WINDOW_HALF_DAYS, epoch + WINDOW_HALF_DAYS],
+    )
+    .map(Some)
 }
 
 /// Segments of one local window (Sun, Mercury, Venus, EMB, geocentric Moon, Mars .. Pluto and
@@ -223,16 +232,31 @@ pub fn local_window_segments(fx: &Fixture) -> Result<Vec<ChebyshevSegment>> {
 /// Bretagnon & Francou, VSOP87A check values for JD 2451545.0 TDB:
 /// https://github.com/ctdk/vsop87/blob/master/vsop87.chk
 const OUTER_J2000: [(Body, [f64; 3], [f64; 3]); 5] = [
-    (Body::Mars, [1.3907159264, -0.0134157043, -0.0344677967],
-        [0.0006714930, 0.0151872479, 0.0003016546]),
-    (Body::Jupiter, [4.0011740268, 2.9385810077, -0.1017837501],
-        [-0.0045683226, 0.0064432013, 0.0000755806]),
-    (Body::Saturn, [6.4064068573, 6.5699929449, -0.3690768029],
-        [-0.0042923542, 0.0038903162, 0.0001029504]),
-    (Body::Uranus, [14.4318934159, -13.7343162527, -0.2381421963],
-        [0.0026781013, 0.0026726895, -0.0000247716]),
-    (Body::Neptune, [16.8121116576, -24.9916630908, 0.1272190171],
-        [0.0025792564, 0.0017769299, -0.0000959082]),
+    (
+        Body::Mars,
+        [1.3907159264, -0.0134157043, -0.0344677967],
+        [0.0006714930, 0.0151872479, 0.0003016546],
+    ),
+    (
+        Body::Jupiter,
+        [4.0011740268, 2.9385810077, -0.1017837501],
+        [-0.0045683226, 0.0064432013, 0.0000755806],
+    ),
+    (
+        Body::Saturn,
+        [6.4064068573, 6.5699929449, -0.3690768029],
+        [-0.0042923542, 0.0038903162, 0.0001029504],
+    ),
+    (
+        Body::Uranus,
+        [14.4318934159, -13.7343162527, -0.2381421963],
+        [0.0026781013, 0.0026726895, -0.0000247716],
+    ),
+    (
+        Body::Neptune,
+        [16.8121116576, -24.9916630908, 0.1272190171],
+        [0.0025792564, 0.0017769299, -0.0000959082],
+    ),
 ];
 
 /// Integrate the Sun and planets with the minor bodies. Independent mean
@@ -248,10 +272,15 @@ pub fn propagate_minor_arc(fx: &Fixture) -> Result<Trajectory> {
         ));
     }
     let sun_index = parts.len();
-    for body in [Body::Sun, Body::Mercury, Body::Venus, Body::EarthMoonBarycenter] {
-        let state = fx.state(body, MINOR_ANCHOR_JD).ok_or_else(|| {
-            PackerError::Argument(format!("missing J2000 state for {body:?}"))
-        })?;
+    for body in [
+        Body::Sun,
+        Body::Mercury,
+        Body::Venus,
+        Body::EarthMoonBarycenter,
+    ] {
+        let state = fx
+            .state(body, MINOR_ANCHOR_JD)
+            .ok_or_else(|| PackerError::Argument(format!("missing J2000 state for {body:?}")))?;
         parts.push(Particle::new(body, state));
     }
     let sun = parts[sun_index].state;
@@ -261,7 +290,10 @@ pub fn propagate_minor_arc(fx: &Fixture) -> Result<Trajectory> {
         let state = PosVel::new(sun.pos + rotate(pos), sun.vel + rotate(vel));
         parts.push(Particle::new(body, state));
     }
-    parts.push(Particle::new(Body::Pluto, KeplerPlanets.state(Body::Pluto, MINOR_ANCHOR_JD)?));
+    parts.push(Particle::new(
+        Body::Pluto,
+        KeplerPlanets.state(Body::Pluto, MINOR_ANCHOR_JD)?,
+    ));
     Propagation {
         epoch_jd: MINOR_ANCHOR_JD,
         particles: parts,
@@ -278,7 +310,13 @@ pub fn build_reference_minipack(fx: &Fixture) -> Result<Vec<u8>> {
     let mut segs = local_window_segments(fx)?;
     let arc = propagate_minor_arc(fx)?;
     for &body in arc.bodies().iter().filter(|b| MINOR_BODIES.contains(b)) {
-        segs.extend(fit_trajectory(&arc, body, MINOR_ARC_START, MINOR_ARC_END, 36_525.0)?);
+        segs.extend(fit_trajectory(
+            &arc,
+            body,
+            MINOR_ARC_START,
+            MINOR_ARC_END,
+            36_525.0,
+        )?);
     }
     write_meph(&segs, EMRAT, Encoding::Float64)
 }
@@ -332,7 +370,10 @@ pub fn verify_pack(pack: &MephReader<'_>, fx: &Fixture) -> Vec<VerifyRow> {
 }
 
 /// Same comparison against any ephemeris (no quality information).
-pub fn verify_ephemeris<E: PlanetaryEphemeris + ?Sized>(eph: &mut E, fx: &Fixture) -> Vec<VerifyRow> {
+pub fn verify_ephemeris<E: PlanetaryEphemeris + ?Sized>(
+    eph: &mut E,
+    fx: &Fixture,
+) -> Vec<VerifyRow> {
     fx.barycentric_vectors
         .iter()
         .filter_map(|v| {

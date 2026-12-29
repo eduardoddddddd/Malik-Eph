@@ -105,7 +105,10 @@ pub fn validation_epochs() -> Vec<(f64, bool)> {
             k += 1;
             let jd = (a + i as f64 * step).floor() + 0.5 + frac.min(0.9999);
             let jd = jd.min(b);
-            out.push((jd, minor && (MINOR_FIXTURE_START..=MINOR_FIXTURE_END).contains(&jd)));
+            out.push((
+                jd,
+                minor && (MINOR_FIXTURE_START..=MINOR_FIXTURE_END).contains(&jd),
+            ));
         }
     };
     // −3000-01-01 (≈ JD 625 673) .. 1550.
@@ -157,7 +160,9 @@ impl ValidationFixture {
 
     /// Record of `body`.
     pub fn record(&self, body: Body) -> Option<&BodyRecord> {
-        self.bodies.iter().find(|r| body_from_name(&r.body) == Some(body))
+        self.bodies
+            .iter()
+            .find(|r| body_from_name(&r.body) == Some(body))
     }
 
     /// Total number of apparent rows.
@@ -201,7 +206,11 @@ impl ValidationFixture {
 /// Query parameters of an apparent geocentric OBSERVER table at TT Julian Dates.
 pub fn observer_params(command: &str, jd_tt: &[f64]) -> Vec<(&'static str, String)> {
     let q = |s: &str| format!("'{s}'");
-    let list = jd_tt.iter().map(|j| format!("{j:.6}")).collect::<Vec<_>>().join(" ");
+    let list = jd_tt
+        .iter()
+        .map(|j| format!("{j:.6}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     vec![
         ("format", "json".to_string()),
         ("COMMAND", q(command)),
@@ -224,7 +233,11 @@ pub fn observer_params(command: &str, jd_tt: &[f64]) -> Vec<(&'static str, Strin
 /// Query parameters of barycentric ICRF vectors at TDB Julian Dates.
 pub fn vector_params(command: &str, jd_tdb: &[f64]) -> Vec<(&'static str, String)> {
     let q = |s: &str| format!("'{s}'");
-    let list = jd_tdb.iter().map(|j| format!("{j:.6}")).collect::<Vec<_>>().join(" ");
+    let list = jd_tdb
+        .iter()
+        .map(|j| format!("{j:.6}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     vec![
         ("format", "json".to_string()),
         ("COMMAND", q(command)),
@@ -276,12 +289,13 @@ fn num(s: &str) -> Result<f64> {
 /// Parses an OBSERVER CSV table (quantities 2, 20, 31 in degrees, `CAL_FORMAT=JD`).
 pub fn parse_observer(result: &str) -> Result<Vec<ApparentRow>> {
     let (header, rows) = table_lines(result)?;
-    let header = header.ok_or_else(|| PackerError::Parse("observer table without header".into()))?;
+    let header =
+        header.ok_or_else(|| PackerError::Parse("observer table without header".into()))?;
     let cols: Vec<&str> = header.split(',').map(str::trim).collect();
     let find = |pred: &dyn Fn(&str) -> bool, what: &str| {
-        cols.iter()
-            .position(|c| pred(c))
-            .ok_or_else(|| PackerError::Parse(format!("observer column `{what}` missing in `{header}`")))
+        cols.iter().position(|c| pred(c)).ok_or_else(|| {
+            PackerError::Parse(format!("observer column `{what}` missing in `{header}`"))
+        })
     };
     let i_jd = find(&|c| c.starts_with("Date") && c.contains("JD"), "Date JD")?;
     let i_ra = find(&|c| c.starts_with("R.A."), "R.A.")?;
@@ -318,9 +332,19 @@ pub fn parse_vector_rows(result: &str) -> Result<Vec<VectorRow>> {
         .map(|line| {
             let f: Vec<&str> = line.split(',').collect();
             if f.len() < 8 {
-                return Err(PackerError::Parse(format!("vector row too short: `{line}`")));
+                return Err(PackerError::Parse(format!(
+                    "vector row too short: `{line}`"
+                )));
             }
-            Ok([num(f[0])?, num(f[2])?, num(f[3])?, num(f[4])?, num(f[5])?, num(f[6])?, num(f[7])?])
+            Ok([
+                num(f[0])?,
+                num(f[2])?,
+                num(f[3])?,
+                num(f[4])?,
+                num(f[5])?,
+                num(f[6])?,
+                num(f[7])?,
+            ])
         })
         .collect()
 }
@@ -369,12 +393,17 @@ pub fn fetch_validation_fixture(mut log: impl FnMut(&str)) -> Result<ValidationF
         let mut vectors = Vec::new();
         let mut apparent = Vec::new();
         for chunk in epochs.chunks(EPOCHS_PER_REQUEST) {
-            vectors.extend(parse_vector_rows(&horizons_get(&vector_params(command, chunk))?)?);
+            vectors.extend(parse_vector_rows(&horizons_get(&vector_params(
+                command, chunk,
+            ))?)?);
             if body != Body::Earth {
-                apparent.extend(parse_observer(&horizons_get(&observer_params(command, chunk))?)?);
+                apparent.extend(parse_observer(&horizons_get(&observer_params(
+                    command, chunk,
+                ))?)?);
             }
         }
-        if vectors.len() != epochs.len() || (body != Body::Earth && apparent.len() != epochs.len()) {
+        if vectors.len() != epochs.len() || (body != Body::Earth && apparent.len() != epochs.len())
+        {
             return Err(PackerError::Parse(format!(
                 "{body:?}: {} epochs requested, {} vectors / {} apparent rows returned",
                 epochs.len(),
@@ -564,7 +593,10 @@ pub fn frame_fits<S: EphemerisSource + ?Sized>(
     let mut out = Vec::new();
     for jd_tt in sun.apparent.iter().map(|r| r[0]).filter(|j| keep(*j)) {
         let jd = JulianDate::from_f64(jd_tt);
-        for frame in [CoordFrame::EquatorialOfDate, CoordFrame::EclipticTropicalOfDate] {
+        for frame in [
+            CoordFrame::EquatorialOfDate,
+            CoordFrame::EclipticTropicalOfDate,
+        ] {
             let mut pairs = Vec::new();
             let mut names = Vec::new();
             for &body in bodies {
@@ -574,7 +606,9 @@ pub fn frame_fits<S: EphemerisSource + ?Sized>(
                 else {
                     continue;
                 };
-                let Ok((v, _)) = vector_in_frame(src, body, jd, frame) else { continue };
+                let Ok((v, _)) = vector_in_frame(src, body, jd, frame) else {
+                    continue;
+                };
                 let h = if frame == CoordFrame::EquatorialOfDate {
                     unit(row[1], row[2])
                 } else {
@@ -586,7 +620,9 @@ pub fn frame_fits<S: EphemerisSource + ?Sized>(
             if pairs.len() < min_bodies {
                 continue;
             }
-            let Some(w) = fit_rotation(&pairs) else { continue };
+            let Some(w) = fit_rotation(&pairs) else {
+                continue;
+            };
             let rad = 180.0 / core::f64::consts::PI * 3600.0;
             let residuals = names
                 .iter()
@@ -688,7 +724,14 @@ pub mod de440s {
             lo = lo.max(a);
             hi = hi.min(z);
         }
-        let segs = pack_planetary(&mut spk, &PLANETARY_BODIES, lo, hi, table_quality(), 36_525.0)?;
+        let segs = pack_planetary(
+            &mut spk,
+            &PLANETARY_BODIES,
+            lo,
+            hi,
+            table_quality(),
+            36_525.0,
+        )?;
         write_meph(&segs, EMRAT_DE440, Encoding::Float64)
     }
 }

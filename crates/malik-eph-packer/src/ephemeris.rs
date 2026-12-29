@@ -228,7 +228,9 @@ impl TableEphemeris {
 impl PlanetaryEphemeris for TableEphemeris {
     fn state(&mut self, body: Body, jd: f64) -> Result<PosVel> {
         self.table(body)
-            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(body)))?
+            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(
+                body,
+            )))?
             .interpolate(jd)
     }
     fn emrat(&self) -> f64 {

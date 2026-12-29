@@ -57,7 +57,11 @@ pub enum TimeSpec {
     /// Explicit list of TDB Julian Dates (`TLIST`).
     List(Vec<f64>),
     /// Uniform grid `start..=stop` every `step_days` (`START_TIME`/`STOP_TIME`/`STEP_SIZE`).
-    Range { start: f64, stop: f64, step_days: f64 },
+    Range {
+        start: f64,
+        stop: f64,
+        step_days: f64,
+    },
 }
 
 /// A Horizons vectors request.
@@ -194,7 +198,9 @@ pub fn parse_vectors(result: &str) -> Result<Vec<HorizonsRow>> {
         }
         let f: Vec<&str> = line.split(',').map(str::trim).collect();
         if f.len() < 8 {
-            return Err(PackerError::Parse(format!("Horizons row too short: `{line}`")));
+            return Err(PackerError::Parse(format!(
+                "Horizons row too short: `{line}`"
+            )));
         }
         let num = |s: &str| {
             s.parse::<f64>()
@@ -255,7 +261,10 @@ pub fn fetch_table(body: Body, start: f64, stop: f64, step_days: f64) -> Result<
 
 /// Fetches single states of `body` at the given epochs (network access).
 pub fn fetch_states(body: Body, epochs: &[f64]) -> Result<Vec<HorizonsRow>> {
-    fetch_vectors(&VectorsQuery::for_body(body, TimeSpec::List(epochs.to_vec()))?)
+    fetch_vectors(&VectorsQuery::for_body(
+        body,
+        TimeSpec::List(epochs.to_vec()),
+    )?)
 }
 
 #[cfg(test)]

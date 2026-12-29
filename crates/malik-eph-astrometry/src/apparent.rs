@@ -413,7 +413,10 @@ mod tests {
             let mut prev = deflection_arcsec(0.0, dist);
             for i in 1..=4000 {
                 let a = deflection_arcsec(f64::from(i) * 5e-4, dist);
-                assert!(a.is_finite() && (a - prev).abs() < 5e-3, "step at {i}: {prev} -> {a}");
+                assert!(
+                    a.is_finite() && (a - prev).abs() < 5e-3,
+                    "step at {i}: {prev} -> {a}"
+                );
                 prev = a;
             }
         }

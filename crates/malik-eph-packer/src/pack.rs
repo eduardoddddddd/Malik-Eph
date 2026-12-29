@@ -49,7 +49,9 @@ pub fn granule_plan(start: f64, end: f64, max_granule: f64) -> Result<(f64, usiz
         }
         g = g.next_up();
     }
-    Err(PackerError::Numerical("could not tile packing window".into()))
+    Err(PackerError::Numerical(
+        "could not tile packing window".into(),
+    ))
 }
 
 /// Fits `f` over `[start, end]` for `body` with its default granule/degree.
@@ -104,7 +106,11 @@ where
 }
 
 /// Serializes segments into a `.meph` archive (directory order = slice order).
-pub fn write_meph(segments: &[ChebyshevSegment], emrat: f64, encoding: Encoding) -> Result<Vec<u8>> {
+pub fn write_meph(
+    segments: &[ChebyshevSegment],
+    emrat: f64,
+    encoding: Encoding,
+) -> Result<Vec<u8>> {
     let mut w = MephWriter::new(emrat);
     for s in segments {
         w.add_segment(s, encoding)?;
@@ -136,8 +142,18 @@ pub fn pack_planetary<E: PlanetaryEphemeris + ?Sized>(
         }
         let mut t = lo;
         while t < hi {
-            let t1 = if hi - t > chunk_days { t + chunk_days } else { hi };
-            out.push(fit_body(|jd| Ok(eph.state(body, jd)?.pos), body, quality, t, t1)?);
+            let t1 = if hi - t > chunk_days {
+                t + chunk_days
+            } else {
+                hi
+            };
+            out.push(fit_body(
+                |jd| Ok(eph.state(body, jd)?.pos),
+                body,
+                quality,
+                t,
+                t1,
+            )?);
             t = t1;
         }
     }
@@ -182,7 +198,12 @@ pub fn fit_trajectory(
     chunk_days: f64,
 ) -> Result<Vec<ChebyshevSegment>> {
     let mut cuts = vec![start];
-    cuts.extend(quality_breaks(body).iter().copied().filter(|&b| b > start && b < end));
+    cuts.extend(
+        quality_breaks(body)
+            .iter()
+            .copied()
+            .filter(|&b| b > start && b < end),
+    );
     cuts.push(end);
     let mut out = Vec::new();
     for w in cuts.windows(2) {
@@ -190,8 +211,18 @@ pub fn fit_trajectory(
         let q = integrated_quality(body, 0.5 * (a + b));
         let mut t = a;
         while t < b {
-            let t1 = if b - t > chunk_days { t + chunk_days } else { b };
-            out.push(fit_body(|jd| Ok(traj.state(body, jd)?.pos), body, q, t, t1)?);
+            let t1 = if b - t > chunk_days {
+                t + chunk_days
+            } else {
+                b
+            };
+            out.push(fit_body(
+                |jd| Ok(traj.state(body, jd)?.pos),
+                body,
+                q,
+                t,
+                t1,
+            )?);
             t = t1;
         }
     }
@@ -220,7 +251,10 @@ impl MinorBodyJob {
             anchor_start: (JD_1600, start_states),
             anchor_end: (JD_2500, end_states),
             observational: Vec::new(),
-            window: (crate::constants::JD_MINUS_4000, crate::constants::JD_PLUS_4000),
+            window: (
+                crate::constants::JD_MINUS_4000,
+                crate::constants::JD_PLUS_4000,
+            ),
             chunk_days: 36_525.0,
         }
     }
@@ -267,8 +301,18 @@ pub fn propagate_minor_bodies<E: PlanetaryEphemeris + ?Sized>(
                 let mut t = t0.max(ja);
                 let end = t1.min(jb);
                 while t < end {
-                    let e = if end - t > job.chunk_days { t + job.chunk_days } else { end };
-                    segs.push(fit_body(|jd| Ok(table.interpolate(jd)?.pos), *body, table_quality(), t, e)?);
+                    let e = if end - t > job.chunk_days {
+                        t + job.chunk_days
+                    } else {
+                        end
+                    };
+                    segs.push(fit_body(
+                        |jd| Ok(table.interpolate(jd)?.pos),
+                        *body,
+                        table_quality(),
+                        t,
+                        e,
+                    )?);
                     t = e;
                 }
             }
@@ -292,7 +336,11 @@ mod tests {
 
     #[test]
     fn granule_plan_tiles_exactly() {
-        for (a, b, g) in [(0.0, 100.0, 16.0), (2_451_545.0, 2_451_545.0 + 1e-3, 4.0), (1.0e6, 3.1e6, 32.0)] {
+        for (a, b, g) in [
+            (0.0, 100.0, 16.0),
+            (2_451_545.0, 2_451_545.0 + 1e-3, 4.0),
+            (1.0e6, 3.1e6, 32.0),
+        ] {
             let (gg, n) = granule_plan(a, b, g).unwrap();
             assert!(gg <= g * (1.0 + 1e-12));
             assert!(n as f64 * gg >= b - a);
@@ -302,10 +350,22 @@ mod tests {
 
     #[test]
     fn quality_policy() {
-        assert_eq!(integrated_quality(Body::Ceres, 0.0), QualityFlag::NumericalIntegration);
-        assert_eq!(integrated_quality(Body::Chiron, JD_700 - 1.0), QualityFlag::ChaoticExtrapolation);
-        assert_eq!(integrated_quality(Body::Chiron, JD_700 + 1.0), QualityFlag::NumericalIntegration);
-        assert_eq!(integrated_quality(Body::Chiron, JD_2500 + 1.0), QualityFlag::ChaoticExtrapolation);
+        assert_eq!(
+            integrated_quality(Body::Ceres, 0.0),
+            QualityFlag::NumericalIntegration
+        );
+        assert_eq!(
+            integrated_quality(Body::Chiron, JD_700 - 1.0),
+            QualityFlag::ChaoticExtrapolation
+        );
+        assert_eq!(
+            integrated_quality(Body::Chiron, JD_700 + 1.0),
+            QualityFlag::NumericalIntegration
+        );
+        assert_eq!(
+            integrated_quality(Body::Chiron, JD_2500 + 1.0),
+            QualityFlag::ChaoticExtrapolation
+        );
     }
 
     #[test]
@@ -325,7 +385,11 @@ mod tests {
                 assert_eq!(q, QualityFlag::Analytical);
                 // Floor: Lobatto nodes are absolute f64 JDs (ulp ≈ 4.7e-10 d), i.e. ≈ 2e-11 AU
                 // for Mercury at perihelion (0.034 AU/d). Truncation itself is far smaller.
-                assert!((s.pos - e.pos).norm() < 3e-11, "{body:?} {:e}", (s.pos - e.pos).norm());
+                assert!(
+                    (s.pos - e.pos).norm() < 3e-11,
+                    "{body:?} {:e}",
+                    (s.pos - e.pos).norm()
+                );
                 assert!((s.vel - e.vel).norm() < 1e-10);
             }
         }

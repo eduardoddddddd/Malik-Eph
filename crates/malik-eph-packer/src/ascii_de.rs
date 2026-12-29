@@ -112,7 +112,9 @@ pub fn parse_header(text: &str) -> Result<DeHeader> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| PackerError::Parse("header: GROUP 1040 count".into()))?;
     if names.len() < n + 1 || values.len() < n + 1 {
-        return Err(PackerError::Parse("header: constant groups truncated".into()));
+        return Err(PackerError::Parse(
+            "header: constant groups truncated".into(),
+        ));
     }
     let constants = (0..n)
         .map(|i| Ok((names[i + 1].to_string(), parse_fortran_f64(values[i + 1])?)))
@@ -127,7 +129,13 @@ pub fn parse_header(text: &str) -> Result<DeHeader> {
             .map_err(|_| PackerError::Parse(format!("header: bad integer `{s}`")))
     };
     let layout = (0..cols)
-        .map(|c| Ok((num(g1050[c])?, num(g1050[cols + c])?, num(g1050[2 * cols + c])?)))
+        .map(|c| {
+            Ok((
+                num(g1050[c])?,
+                num(g1050[cols + c])?,
+                num(g1050[2 * cols + c])?,
+            ))
+        })
         .collect::<Result<Vec<_>>>()?;
     Ok(DeHeader {
         ncoeff,
@@ -192,7 +200,9 @@ impl AsciiEphemeris {
         while let Some(head) = lines.next() {
             let h: Vec<&str> = head.split_whitespace().collect();
             if h.len() != 2 {
-                return Err(PackerError::Parse(format!("ascp: bad block header `{head}`")));
+                return Err(PackerError::Parse(format!(
+                    "ascp: bad block header `{head}`"
+                )));
             }
             let n: usize = h[1]
                 .parse()
@@ -235,7 +245,10 @@ impl AsciiEphemeris {
         let cand = i.checked_sub(1).map(|k| &self.blocks[k]);
         match cand {
             Some(b) if jd <= b.end + 1e-9 => Some(b),
-            _ => self.blocks.first().filter(|b| jd >= b.start - 1e-9 && jd <= b.end),
+            _ => self
+                .blocks
+                .first()
+                .filter(|b| jd >= b.start - 1e-9 && jd <= b.end),
         }
     }
 
@@ -271,7 +284,9 @@ impl PlanetaryEphemeris for AsciiEphemeris {
         let item = DE_ITEMS
             .iter()
             .position(|b| *b == body)
-            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(body)))?;
+            .ok_or(PackerError::Eph(malik_eph_core::EphError::UnsupportedBody(
+                body,
+            )))?;
         let (p, v) = self.item_state_km(item, jd)?;
         let k = 1.0 / self.au_km;
         Ok(PosVel::new(p * k, v * k))
@@ -309,7 +324,9 @@ pub(crate) mod tests {
         }
         let ncoeff = o - 1;
         let row = |f: &dyn Fn(&(usize, usize, usize)) -> usize| {
-            offs.iter().map(|x| format!("{:6}", f(x))).collect::<String>()
+            offs.iter()
+                .map(|x| format!("{:6}", f(x)))
+                .collect::<String>()
         };
         let header = format!(
             "KSIZE= {}    NCOEFF= {ncoeff}\n\nGROUP   1010\n\nJPL TEST EPHEMERIS\n\nGROUP   1030\n\n  2451536.50  2451600.50  32.\n\nGROUP   1040\n\n     3\n  DENUM   AU      EMRAT\n\nGROUP   1041\n\n     3\n  {}  {}  {}\n\nGROUP   1050\n\n{}\n{}\n{}\n\nGROUP   1070\n\n",
@@ -340,7 +357,12 @@ pub(crate) mod tests {
             let padded = ncoeff.div_ceil(3) * 3;
             c.resize(padded, 0.0);
             for chunk in c.chunks(3) {
-                data.push_str(&format!("  {}  {}  {}\n", fortran(chunk[0]), fortran(chunk[1]), fortran(chunk[2])));
+                data.push_str(&format!(
+                    "  {}  {}  {}\n",
+                    fortran(chunk[0]),
+                    fortran(chunk[1]),
+                    fortran(chunk[2])
+                ));
             }
         }
         (header, data)

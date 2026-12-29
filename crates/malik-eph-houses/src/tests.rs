@@ -736,7 +736,8 @@ fn ascendant_rate_free_of_cancellation_near_polar_circle() {
     assert!((r - 0.458_750_536_778_632).abs() < 1e-9, "{r}");
     // And consistent with a centered difference of the ascendant itself.
     let (t, h) = (270.000_000_1, 1e-11);
-    let fd = wrap_deg_signed_180(ascendant_deg(t + h, 66.563_3, EPS) - ascendant_deg(t - h, 66.563_3, EPS))
-        / (2.0 * h);
+    let fd = wrap_deg_signed_180(
+        ascendant_deg(t + h, 66.563_3, EPS) - ascendant_deg(t - h, 66.563_3, EPS),
+    ) / (2.0 * h);
     assert!((fd - 51.637_315_735).abs() < 0.05, "{fd}");
 }
