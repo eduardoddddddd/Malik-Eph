@@ -1,0 +1,13 @@
+[package]
+name = "malik-eph-time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Astronomical calendars (-4000..+4000), UTC/TAI/TT/TDB/UT1 scales, Delta-T, and IAU 2006 Sidereal Time"
+
+[dependencies]
+malik-eph-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

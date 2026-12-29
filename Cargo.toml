@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/malik-eph-core",
+    "crates/malik-eph-time",
+    "crates/malik-eph-format",
+    "crates/malik-eph-astrometry",
+    "crates/malik-eph-houses",
+    "crates/malik-eph-events",
+    "crates/malik-eph-packer",
+    "crates/malik-eph-ffi",
+    "crates/malik-eph",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/eduardoddddddd/Malik-Eph"
+
+[workspace.dependencies]
+malik-eph-core = { path = "crates/malik-eph-core" }
+malik-eph-time = { path = "crates/malik-eph-time" }
+malik-eph-format = { path = "crates/malik-eph-format" }
+malik-eph-astrometry = { path = "crates/malik-eph-astrometry" }
+malik-eph-houses = { path = "crates/malik-eph-houses" }
+malik-eph-events = { path = "crates/malik-eph-events" }
+malik-eph = { path = "crates/malik-eph" }
+proptest = "1.5"

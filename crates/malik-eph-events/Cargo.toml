@@ -1,0 +1,16 @@
+[package]
+name = "malik-eph-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Solar/Lunar returns, planetary crossings, stations, rise/set/transit, and Besselian eclipses"
+
+[dependencies]
+malik-eph-core.workspace = true
+malik-eph-time.workspace = true
+malik-eph-format.workspace = true
+malik-eph-astrometry.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

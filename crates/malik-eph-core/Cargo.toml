@@ -1,0 +1,10 @@
+[package]
+name = "malik-eph-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core astronomical types, physical IAU constants, and 3D vector/matrix math for Malik-Eph"
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "malik-eph-houses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "10 spherical-trigonometry astrological house systems with cusp and angle speeds"
+
+[dependencies]
+malik-eph-core.workspace = true
+malik-eph-time.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

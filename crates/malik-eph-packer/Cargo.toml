@@ -1,0 +1,19 @@
+[package]
+name = "malik-eph-packer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Offline NASA JPL DE440/DE441 and Horizons packer with IAS15 asteroid/centaur propagator"
+
+[dependencies]
+malik-eph-core.workspace = true
+malik-eph-time.workspace = true
+malik-eph-format.workspace = true
+malik-eph-astrometry.workspace = true
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "2.10", features = ["json"] }
+
+[dev-dependencies]
+proptest.workspace = true

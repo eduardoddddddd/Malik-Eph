@@ -1,0 +1,15 @@
+[package]
+name = "malik-eph-astrometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Relativistic ICRS to apparent geocentric tropical/equatorial pipeline, IAU 2006/2000A, Nodes and Lilith"
+
+[dependencies]
+malik-eph-core.workspace = true
+malik-eph-time.workspace = true
+malik-eph-format.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
