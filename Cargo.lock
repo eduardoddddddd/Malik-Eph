@@ -390,6 +390,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "yoke",
 ]
 
 [[package]]
@@ -441,7 +442,6 @@ name = "malik-eph-houses"
 version = "0.1.0"
 dependencies = [
  "malik-eph-core",
- "malik-eph-time",
  "proptest",
 ]
 
