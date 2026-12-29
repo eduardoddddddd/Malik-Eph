@@ -120,10 +120,16 @@ impl Fixture {
     }
 }
 
-/// Outer planets acting on the local windows through the Keplerian model.
-fn outer_perturbers() -> Vec<(Body, f64)> {
-    [Body::Mars, Body::Jupiter, Body::Saturn, Body::Uranus, Body::Neptune, Body::Pluto]
+/// Mars .. Pluto (system barycenters, as in JPL DE).
+pub const OUTER_PLANETS: [Body; 6] =
+    [Body::Mars, Body::Jupiter, Body::Saturn, Body::Uranus, Body::Neptune, Body::Pluto];
+
+/// Outer planets *without* JPL vectors at the epoch act on the local windows through the
+/// Keplerian model; those with vectors are integrated as particles.
+fn outer_perturbers(present: &[Body]) -> Vec<(Body, f64)> {
+    OUTER_PLANETS
         .iter()
+        .filter(|b| !present.contains(b))
         .map(|b| (*b, gm_of(*b)))
         .collect()
 }
@@ -152,10 +158,11 @@ fn local_window(fx: &Fixture, epoch: f64) -> Result<Option<Trajectory>> {
     let Some(sun) = parts.iter().position(|p| p.body == Body::Sun) else {
         return Ok(None);
     };
+    let present: Vec<Body> = parts.iter().map(|p| p.body).collect();
     let prop = Propagation {
         epoch_jd: epoch,
         particles: parts,
-        externals: outer_perturbers(),
+        externals: outer_perturbers(&present),
         sun: SunRef::Particle(sun),
         relativity: true,
         config: Ias15Config {
@@ -168,7 +175,8 @@ fn local_window(fx: &Fixture, epoch: f64) -> Result<Option<Trajectory>> {
         .map(Some)
 }
 
-/// Segments of one local window (Sun, Mercury, Venus, EMB, geocentric Moon, minor bodies).
+/// Segments of one local window (Sun, Mercury, Venus, EMB, geocentric Moon, Mars .. Pluto and
+/// minor bodies, whichever have JPL vectors at the epoch).
 fn window_segments(traj: &Trajectory, epoch: f64) -> Result<Vec<ChebyshevSegment>> {
     let (a, b) = (epoch - WINDOW_HALF_DAYS, epoch + WINDOW_HALF_DAYS);
     let q = QualityFlag::Observational;
@@ -192,12 +200,23 @@ fn window_segments(traj: &Trajectory, epoch: f64) -> Result<Vec<ChebyshevSegment
         };
         out.push(fit_body(moon, Body::Moon, q, a, b)?);
     }
-    for body in MINOR_BODIES {
+    for body in OUTER_PLANETS.into_iter().chain(MINOR_BODIES) {
         if has(body) {
             out.push(fit_body(|jd| Ok(traj.state(body, jd)?.pos), body, q, a, b)?);
         }
     }
     Ok(out)
+}
+
+/// Segments of every local window of the fixture (`Observational`, `±WINDOW_HALF_DAYS`).
+pub fn local_window_segments(fx: &Fixture) -> Result<Vec<ChebyshevSegment>> {
+    let mut segs = Vec::new();
+    for epoch in fx.epochs() {
+        if let Some(traj) = local_window(fx, epoch)? {
+            segs.extend(window_segments(&traj, epoch)?);
+        }
+    }
+    Ok(segs)
 }
 
 /// Heliocentric ecliptic J2000 states (AU and AU/day) missing from the fixture.
@@ -256,12 +275,7 @@ pub fn propagate_minor_arc(fx: &Fixture) -> Result<Trajectory> {
 
 /// Builds the self-contained reference mini-pack (`.meph` bytes) from the fixture.
 pub fn build_reference_minipack(fx: &Fixture) -> Result<Vec<u8>> {
-    let mut segs = Vec::new();
-    for epoch in fx.epochs() {
-        if let Some(traj) = local_window(fx, epoch)? {
-            segs.extend(window_segments(&traj, epoch)?);
-        }
-    }
+    let mut segs = local_window_segments(fx)?;
     let arc = propagate_minor_arc(fx)?;
     for &body in arc.bodies().iter().filter(|b| MINOR_BODIES.contains(b)) {
         segs.extend(fit_trajectory(&arc, body, MINOR_ARC_START, MINOR_ARC_END, 36_525.0)?);

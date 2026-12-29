@@ -493,8 +493,8 @@ mod tests {
     fn newton_conversion_is_exact_for_polynomials() {
         let h = radau_nodes();
         let c = newton_to_power(&h);
-        for k in 0..8 {
-            assert_eq!(c[k][k], 1.0);
+        for (k, row) in c.iter().enumerate() {
+            assert_eq!(row[k], 1.0);
         }
         // Product evaluated directly vs expanded.
         let s = 0.37;

@@ -10,6 +10,8 @@
 //! - [`pack`]: Chebyshev re-fitting, quality-flag policy and the minor-body pipeline
 //!   (Horizons anchors at 1600 / 2500 CE → −4000 / +4000).
 //! - [`reference`]: NASA Horizons fixture, self-contained mini-pack and verification.
+//! - [`validation`]: massive NASA Horizons validation fixture (apparent places of every
+//!   body) and the official `de440s.bsp` download + re-pack.
 //! - [`kepler`]: Standish approximate planets (offline fallback perturbers only).
 //!
 //! Storage convention: Moon geocentric, every other body SSB-relative; ICRF; AU, AU/day; TDB.
@@ -25,6 +27,7 @@ pub mod kepler;
 pub mod nbody;
 pub mod pack;
 pub mod reference;
+pub mod validation;
 
 pub use ascii_de::{parse_header, AsciiEphemeris, DeHeader};
 pub use daf::{write_spk_type2, SpkFile, SpkSegment, SpkType2Segment};
