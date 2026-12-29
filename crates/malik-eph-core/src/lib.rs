@@ -22,7 +22,7 @@ pub const SPEED_OF_LIGHT_AU_PER_DAY: f64 = (SPEED_OF_LIGHT_MPS * SECONDS_PER_DAY
 pub const LIGHT_TIME_DAYS_PER_AU: f64 = AU_METERS / (SPEED_OF_LIGHT_MPS * SECONDS_PER_DAY);
 
 /// Heliocentric gravitational parameter `GM_Sun` in `AU^3 / day^2` (JPL DE440/DE441 value).
-pub const GM_SUN_AU3_PER_DAY2: f64 = 0.295912208285591100e-3;
+pub const GM_SUN_AU3_PER_DAY2: f64 = 2.959_122_082_855_911e-4;
 
 /// Relativistic factor `2 * GM_Sun / c^2` in AU (Shapiro light deflection constant, ~1.97412574e-8 AU).
 pub const TWO_GM_SUN_OVER_C2_AU: f64 =

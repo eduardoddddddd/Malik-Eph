@@ -8,7 +8,6 @@ description = "10 spherical-trigonometry astrological house systems with cusp an
 
 [dependencies]
 malik-eph-core.workspace = true
-malik-eph-time.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
