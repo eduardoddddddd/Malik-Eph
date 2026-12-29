@@ -19,3 +19,11 @@ yoke = { version = "0.8", features = ["derive"] }
 proptest.workspace = true
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+
+[[example]]
+name = "stars"
+path = "../../examples/stars.rs"
+
+[[example]]
+name = "sidereal"
+path = "../../examples/sidereal.rs"
