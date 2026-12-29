@@ -10,12 +10,19 @@
 //!     Ok(eph.calc_ut(Body::Mars, ut, CoordFrame::EclipticTropicalOfDate)?.lon_deg)
 //! }
 //! ```
+mod catalog;
+mod sidereal;
+mod stars;
+
+pub use catalog::FIXED_STARS;
 pub use malik_eph_astrometry as astrometry;
 pub use malik_eph_core as core;
 pub use malik_eph_events as events;
 pub use malik_eph_format as format;
 pub use malik_eph_houses as houses;
 pub use malik_eph_time as time;
+pub use sidereal::Ayanamsa;
+pub use stars::FixedStar;
 
 pub use core::{
     ApparentPosition, Body, CoordFrame, EphError, HouseCusps, HouseSystem, JulianDate, QualityFlag,
@@ -56,7 +63,7 @@ impl Ephemeris<'static> {
     }
 
     /// Takes packs in descending priority. Each lookup uses the first pack
-    /// covering both body and time. The first pack supplies the mass ratio.
+    /// covering both body and time. The lunar pack supplies the mass ratio.
     pub fn from_packs(packs: Vec<Vec<u8>>) -> Result<Self> {
         if packs.is_empty() {
             return Err(EphError::InvalidArgument("expected at least one pack"));

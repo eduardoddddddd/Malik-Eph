@@ -26,6 +26,23 @@ int main(int argc, char **argv) {
     assert(round_trip.year == date.year && round_trip.day_fraction == date.day_fraction);
 
     MalikPosition p;
+    uint32_t hip = 0;
+    double offset = 0;
+    OK(malik_eph_star_hip("Asellus Australis", &hip, ERROR_SLOT));
+    assert(hip == 42911);
+    OK(malik_eph_star_tt(h, hip, now, MALIK_TROPICAL, &p, ERROR_SLOT));
+    OK(malik_eph_ayanamsa_tt(h, MALIK_AYA_TRUE_PUSHYA, now, &offset, ERROR_SLOT));
+    assert(fabs(p.lon_deg - offset - 106) < 1e-10);
+    OK(malik_eph_star_ut(h, hip, now, MALIK_TROPICAL, &p, ERROR_SLOT));
+    OK(malik_eph_ayanamsa_ut(h, MALIK_AYA_TRUE_PUSHYA, now, &offset, ERROR_SLOT));
+    assert(fabs(p.lon_deg - offset - 106) < 1e-10 && p.quality == MALIK_ANALYTICAL);
+    OK(malik_eph_mean_ayanamsa_tt(MALIK_AYA_LAHIRI, now, &offset, ERROR_SLOT));
+    assert(fabs(offset - 23.857092) < 1e-6);
+    assert(malik_eph_star_hip("absent", &hip, ERROR_SLOT) == MALIK_NOT_FOUND && hip == 42911);
+    assert(malik_eph_star_tt(h, 0, now, MALIK_ICRS, &p, ERROR_SLOT) == MALIK_NOT_FOUND);
+    assert(malik_eph_star_hip(NULL, &hip, ERROR_SLOT) == MALIK_INVALID);
+    assert(malik_eph_mean_ayanamsa_tt(12, now, &offset, ERROR_SLOT) == MALIK_INVALID);
+    assert(fabs(offset - 23.857092) < 1e-6);
     OK(malik_eph_calc_ut(h, MALIK_MARS, now, MALIK_TROPICAL, &p, ERROR_SLOT));
     assert(fabs(p.lon_deg - 75) < 0.02 && p.quality == MALIK_INTEGRATED);
     OK(malik_eph_calc_tt(h, MALIK_SUN, now, MALIK_ICRS, &p, ERROR_SLOT));

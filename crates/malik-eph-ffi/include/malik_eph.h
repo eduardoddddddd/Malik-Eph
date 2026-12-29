@@ -44,6 +44,12 @@ enum {
     MALIK_PALLAS = 18, MALIK_JUNO = 19, MALIK_VESTA = 20, MALIK_EMB = 100
 };
 enum { MALIK_TROPICAL = 0, MALIK_EQUATORIAL = 1, MALIK_ICRS = 2 };
+enum {
+    MALIK_AYA_FAGAN_BRADLEY = 0, MALIK_AYA_LAHIRI = 1, MALIK_AYA_RAMAN = 2,
+    MALIK_AYA_KRISHNAMURTI = 3, MALIK_AYA_YUKTESHWAR = 4, MALIK_AYA_DE_LUCE = 5,
+    MALIK_AYA_HIPPARCOS = 6, MALIK_AYA_GALACTIC_CENTER = 7, MALIK_AYA_TRUE_PUSHYA = 8,
+    MALIK_AYA_J2000 = 9, MALIK_AYA_B1950 = 10, MALIK_AYA_USHA_SHASHI = 11
+};
 enum { MALIK_AUTO = 0, MALIK_GREGORIAN = 1, MALIK_JULIAN = 2 };
 enum {
     MALIK_PLACIDUS = 'P', MALIK_KOCH = 'K', MALIK_PORPHYRY = 'O',
@@ -124,6 +130,24 @@ int32_t malik_eph_calc_ut(const MalikEphHandle *h, int32_t body, MalikJd ut, int
                           MalikPosition *out, char *err, size_t err_len);
 int32_t malik_eph_calc_tt(const MalikEphHandle *h, int32_t body, MalikJd tt, int32_t frame,
                           MalikPosition *out, char *err, size_t err_len);
+
+/* Lookup by NUL-terminated UTF-8 IAU name (ASCII case insensitive).
+ * Unknown names or HIP numbers return MALIK_NOT_FOUND. Stellar calculations
+ * need EMB and Moon plus Sun for apparent frames. Quality is ANALYTICAL. */
+int32_t malik_eph_star_hip(const char *name, uint32_t *hip, char *err, size_t err_len);
+int32_t malik_eph_star_tt(const MalikEphHandle *h, uint32_t hip, MalikJd tt, int32_t frame,
+                          MalikPosition *out, char *err, size_t err_len);
+int32_t malik_eph_star_ut(const MalikEphHandle *h, uint32_t hip, MalikJd ut, int32_t frame,
+                          MalikPosition *out, char *err, size_t err_len);
+
+/* Subtract the offset (degrees in [0,360)) from the matching tropical longitude.
+ * The mean TT function needs no archive. Apparent offsets require a handle
+ * and include nutation. Stellar anchors also use apparent geocentric motion. */
+int32_t malik_eph_mean_ayanamsa_tt(int32_t mode, MalikJd tt, double *out, char *err, size_t err_len);
+int32_t malik_eph_ayanamsa_tt(const MalikEphHandle *h, int32_t mode, MalikJd tt, double *out,
+                              char *err, size_t err_len);
+int32_t malik_eph_ayanamsa_ut(const MalikEphHandle *h, int32_t mode, MalikJd ut, double *out,
+                              char *err, size_t err_len);
 
 /* The following five functions need no archive. GAST and ARMC in degrees.
  * MALIK_AUTO switches calendars at 1582-10-15. No time-scale conversion. */

@@ -3,13 +3,14 @@
 Build with `cargo build --release -p malik-eph-ffi`. Distribute the shared
 library or link the static library for the target architecture. The interface
 is [malik_eph.h](include/malik_eph.h). The [C integration test](tests/client.c)
-is a complete client of all 15 operations.
+exercises the interface, including star lookup, apparent positions and sidereal offsets.
 
 ## Lifetime and errors
 
 A handle owns the archive. For a cascade, pass paths in descending priority.
 Each lookup takes the first pack covering both body and time. The first pack
-supplies the Earth/Moon mass ratio. Readers can share a handle without locks.
+does not override the Earth/Moon mass ratio of a later pack serving the Moon.
+Readers can share a handle without locks.
 Give each call independent output storage and wait for every reader before
 closing. Keep the default Rust panic strategy (`unwind`) for panic translation.
 Invalid memory, double close and use after close are caller errors.

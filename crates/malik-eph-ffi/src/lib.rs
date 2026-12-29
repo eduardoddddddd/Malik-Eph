@@ -9,7 +9,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod types;
-use malik_eph::{CalendarDate, CalendarMode, Ephemeris, EphemerisArchive};
+use malik_eph::{Ayanamsa, CalendarDate, CalendarMode, Ephemeris, EphemerisArchive, FixedStar};
 use malik_eph_core::{Body, CoordFrame, EphError, HouseSystem};
 use std::borrow::Cow;
 use std::ffi::{c_char, CStr};
@@ -168,6 +168,12 @@ fn frame(id: i32) -> Result<CoordFrame> {
         _ => Err(invalid("unknown coordinate frame")),
     }
 }
+fn zodiac(id: i32) -> Result<Ayanamsa> {
+    Ayanamsa::from_id(id).ok_or_else(|| invalid("unknown ayanamsa"))
+}
+fn star(hip: u32) -> Result<&'static FixedStar> {
+    FixedStar::by_hip(hip).ok_or_else(|| Error(MALIK_NOT_FOUND, "unknown HIP number".into()))
+}
 fn system(id: i32) -> Result<HouseSystem> {
     u8::try_from(id)
         .ok()
@@ -234,6 +240,36 @@ macro_rules! read_handle {
     }};
 }
 
+scalar!(
+    malik_eph_mean_ayanamsa_tt(mode: i32, tt: MalikJd) -> f64,
+    zodiac(mode)?.mean_deg(tt.checked()?)?
+);
+scalar!(
+    malik_eph_ayanamsa_tt(h: *const MalikEphHandle, mode: i32, tt: MalikJd) -> f64,
+    read_handle!(h, e, e.ayanamsa_tt(zodiac(mode)?, tt.checked()?)?)
+);
+scalar!(
+    malik_eph_ayanamsa_ut(h: *const MalikEphHandle, mode: i32, ut: MalikJd) -> f64,
+    read_handle!(h, e, e.ayanamsa_ut(zodiac(mode)?, ut.checked()?)?)
+);
+scalar!(malik_eph_star_hip(name: *const c_char) -> u32, {
+    check(name, 1)?;
+    // SAFETY: caller supplies a live, NUL-terminated UTF-8 string.
+    let name = unsafe { CStr::from_ptr(name) }
+        .to_str()
+        .map_err(|_| invalid("expected UTF-8 name"))?;
+    FixedStar::by_name(name)
+        .ok_or_else(|| Error(MALIK_NOT_FOUND, "unknown star".into()))?
+        .hip
+});
+scalar!(
+    malik_eph_star_tt(h: *const MalikEphHandle, hip: u32, tt: MalikJd, coord: i32) -> MalikPosition,
+    read_handle!(h, e, e.star_tt(star(hip)?, tt.checked()?, frame(coord)?)?)
+);
+scalar!(
+    malik_eph_star_ut(h: *const MalikEphHandle, hip: u32, ut: MalikJd, coord: i32) -> MalikPosition,
+    read_handle!(h, e, e.star_ut(star(hip)?, ut.checked()?, frame(coord)?)?)
+);
 scalar!(
     malik_eph_calc_ut(h: *const MalikEphHandle, id: i32, ut: MalikJd, coord: i32) -> MalikPosition,
     read_handle!(h, e, e.calc_ut(body(id)?, ut.checked()?, frame(coord)?)?)
