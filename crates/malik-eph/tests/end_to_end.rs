@@ -158,3 +158,53 @@ fn sixteen_readers_share_one_archive() {
         }
     });
 }
+
+#[test]
+fn obliquity_and_nutation_match_published_values() {
+    // Meeus, Astronomical Algorithms (2nd ed.), example 22.a: 1987 April 10, 0h TD
+    // (IAU 1980 theory, hence the 0.1" tolerance against IAU 2000B / 2006).
+    let o = obliquity_nutation_tt(JulianDate::new(2_446_895.0, 0.5)).unwrap();
+    let dms = |d: f64, m: f64, s: f64| d + (m + s / 60.0) / 60.0;
+    for (value, expected) in [
+        (o.nutation_longitude_deg, -3.788 / 3600.0),
+        (o.nutation_obliquity_deg, 9.443 / 3600.0),
+        (o.mean_obliquity_deg, dms(23.0, 26.0, 27.407)),
+        (o.true_obliquity_deg, dms(23.0, 26.0, 36.850)),
+    ] {
+        assert!(
+            (value - expected).abs() * 3600.0 < 0.1,
+            "{value} {expected}"
+        );
+    }
+    assert_eq!(
+        obliquity_nutation_ut(UT).unwrap(),
+        obliquity_nutation_tt(time::ut1_to_tt(UT)).unwrap()
+    );
+    assert!(obliquity_nutation_tt(JulianDate::new(f64::NAN, 0.0)).is_err());
+}
+
+#[test]
+fn cotrans_matches_published_example_and_the_position_pipeline() {
+    // Meeus, example 13.a: Pollux, J2000.
+    let (lon, lat) = cotrans(116.328_942, 28.026_183, 23.439_291_1).unwrap();
+    assert!((lon - 113.215_630).abs() < 1e-6 && (lat - 6.684_170).abs() < 1e-6);
+    let (ra, dec) = cotrans(lon, lat, -23.439_291_1).unwrap();
+    assert!((ra - 116.328_942).abs() < 1e-12 && (dec - 28.026_183).abs() < 1e-12);
+
+    // Same rotation as the engine: ecliptic of date <-> equator of date.
+    let bytes = support::sky();
+    let eph = Ephemeris::from_bytes(&bytes).unwrap();
+    let eps = obliquity_nutation_ut(UT).unwrap().true_obliquity_deg;
+    for body in [Body::Sun, Body::Moon, Body::Mars] {
+        let ecl = eph.calc_ut(body, UT, ECL).unwrap();
+        let equ = eph.calc_ut(body, UT, CoordFrame::EquatorialOfDate).unwrap();
+        let (ra, dec) = cotrans(ecl.lon_deg, ecl.lat_deg, -eps).unwrap();
+        assert!(
+            core::wrap_deg_signed_180(ra - equ.lon_deg).abs() < 1e-10,
+            "{body:?}"
+        );
+        assert!((dec - equ.lat_deg).abs() < 1e-10, "{body:?}");
+    }
+    assert!(cotrans(0.0, 90.1, 23.4).is_err());
+    assert!(cotrans(f64::NAN, 0.0, 23.4).is_err());
+}

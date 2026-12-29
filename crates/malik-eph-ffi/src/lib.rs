@@ -222,6 +222,18 @@ scalar!(
     empty().sidereal_time(ut.checked()?)
 );
 scalar!(
+    malik_eph_obliquity_nutation_ut(ut: MalikJd) -> MalikObliquityNutation,
+    malik_eph::obliquity_nutation_ut(ut.checked()?)?
+);
+scalar!(
+    malik_eph_obliquity_nutation_tt(tt: MalikJd) -> MalikObliquityNutation,
+    malik_eph::obliquity_nutation_tt(tt.checked()?)?
+);
+scalar!(
+    malik_eph_cotrans(lon: f64, lat: f64, angle: f64) -> MalikDirection,
+    malik_eph::cotrans(lon, lat, angle)?
+);
+scalar!(
     malik_eph_houses(ut: MalikJd, lat: f64, lon: f64, code: i32) -> MalikHouses,
     empty().houses(ut.checked()?, lat, lon, system(code)?)?
 );

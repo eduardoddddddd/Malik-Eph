@@ -55,6 +55,20 @@ int main(int argc, char **argv) {
     OK(malik_eph_houses_armc(gast, 40, 23.44, MALIK_EQUAL, &houses, ERROR_SLOT));
     assert(houses.armc == gast && houses.polar_fallback == 0 && houses.cusp_speeds[11] > 0);
 
+    MalikObliquityNutation o, o_tt;
+    MalikDirection dir, untouched = {1, 2};
+    OK(malik_eph_obliquity_nutation_ut(now, &o, ERROR_SLOT));
+    OK(malik_eph_obliquity_nutation_tt(now, &o_tt, ERROR_SLOT));
+    assert(fabs(o.true_obliquity_deg - 23.4377) < 1e-4);
+    assert(fabs(o.true_obliquity_deg - o.mean_obliquity_deg - o.nutation_obliquity_deg) < 1e-12);
+    assert(fabs(o.nutation_longitude_deg - o_tt.nutation_longitude_deg) < 1e-6);
+    OK(malik_eph_calc_ut(h, MALIK_MARS, now, MALIK_TROPICAL, &p, ERROR_SLOT));
+    OK(malik_eph_cotrans(p.lon_deg, p.lat_deg, -o.true_obliquity_deg, &dir, ERROR_SLOT));
+    OK(malik_eph_calc_ut(h, MALIK_MARS, now, MALIK_EQUATORIAL, &p, ERROR_SLOT));
+    assert(fabs(dir.lon_deg - p.lon_deg) < 1e-10 && fabs(dir.lat_deg - p.lat_deg) < 1e-10);
+    assert(malik_eph_cotrans(0, 91, 23, &untouched, ERROR_SLOT) == MALIK_INVALID);
+    assert(untouched.lon_deg == 1 && untouched.lat_deg == 2);
+
     OK(malik_eph_solcross_ut(h, 0, a, b, &event, ERROR_SLOT));
     OK(malik_eph_longitude_crossing(h, MALIK_SUN, 0, a, b, &another, ERROR_SLOT));
     assert(event.high == another.high && event.low == another.low);

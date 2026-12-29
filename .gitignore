@@ -3,5 +3,6 @@
 *.meph
 /data/raw/
 /data/cache/
+/dist/
 .DS_Store
 Thumbs.db

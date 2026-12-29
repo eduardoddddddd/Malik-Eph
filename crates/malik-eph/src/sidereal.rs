@@ -86,7 +86,7 @@ impl Ayanamsa {
             Ok(wrap_deg_360(lon - target))
         };
 
-        // Historical definitions and variants are tabulated in the README.
+        // Conventional epoch and offset of each fixed-epoch definition.
         const J1900: f64 = JD_J2000 - 36525.0;
         const B1950: f64 = 2433282.42345905;
         let dms = |d: f64, m: f64, s: f64| d + (m + s / 60.0) / 60.0;

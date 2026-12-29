@@ -220,6 +220,29 @@ pub fn parse_vectors(result: &str) -> Result<Vec<HorizonsRow>> {
     Ok(rows)
 }
 
+/// Writes rows in the CSV layout read back by [`parse_vectors`] (exact `f64` round trip).
+pub fn write_vectors(body: Body, rows: &[HorizonsRow]) -> String {
+    use std::fmt::Write;
+    let mut out = format!(
+        "NASA/JPL Horizons API vectors, ICRF, AU, AU/day, TDB\n\
+         Target: {body:?} ({}) Center: {}\n\
+         JDTDB, Calendar Date (omitted), X, Y, Z, VX, VY, VZ,\n$$SOE\n",
+        horizons_command(body).unwrap_or("?"),
+        horizons_center(body)
+    );
+    for r in rows {
+        let (p, v) = (r.state.pos, r.state.vel);
+        writeln!(
+            out,
+            "{:.9}, , {:e}, {:e}, {:e}, {:e}, {:e}, {:e},",
+            r.jd_tdb, p.x, p.y, p.z, v.x, v.y, v.z
+        )
+        .expect("writing to a String cannot fail");
+    }
+    out.push_str("$$EOE\n");
+    out
+}
+
 /// Performs one HTTP request and parses the vectors (network access).
 pub fn fetch_vectors(query: &VectorsQuery) -> Result<Vec<HorizonsRow>> {
     let mut req = ureq::get(HORIZONS_URL).timeout(std::time::Duration::from_secs(300));
@@ -280,6 +303,15 @@ mod tests {
         assert_eq!(rows[0].jd_tdb, 2_451_545.0);
         assert!((rows[0].state.pos.x + 2.377_688_419_283_057).abs() < 1e-15);
         assert!((rows[1].state.vel.z + 3.372_146_005_497_398e-3).abs() < 1e-18);
+    }
+
+    #[test]
+    fn written_tables_parse_back_exactly() {
+        let rows = parse_vectors(&result_text(SAMPLE).unwrap()).unwrap();
+        assert_eq!(
+            parse_vectors(&write_vectors(Body::Pholus, &rows)).unwrap(),
+            rows
+        );
     }
 
     #[test]

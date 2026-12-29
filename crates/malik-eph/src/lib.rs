@@ -10,7 +10,13 @@
 //!     Ok(eph.calc_ut(Body::Mars, ut, CoordFrame::EclipticTropicalOfDate)?.lon_deg)
 //! }
 //! ```
+/// Compiles the Rust snippets of the project README, so that they cannot go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;
+
 mod catalog;
+mod orientation;
 mod sidereal;
 mod stars;
 
@@ -21,6 +27,7 @@ pub use malik_eph_events as events;
 pub use malik_eph_format as format;
 pub use malik_eph_houses as houses;
 pub use malik_eph_time as time;
+pub use orientation::{cotrans, obliquity_nutation_tt, obliquity_nutation_ut, ObliquityNutation};
 pub use sidereal::Ayanamsa;
 pub use stars::FixedStar;
 

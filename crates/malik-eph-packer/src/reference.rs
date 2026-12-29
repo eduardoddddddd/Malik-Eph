@@ -369,6 +369,15 @@ pub fn verify_pack(pack: &MephReader<'_>, fx: &Fixture) -> Vec<VerifyRow> {
     rows
 }
 
+/// Row with the largest **absolute** position error (a NaN counts as the largest).
+///
+/// Acceptance limits in AU must be checked against this row: the row with the largest
+/// *relative* error can hide a larger absolute error of a more distant body.
+pub fn worst_absolute(rows: &[VerifyRow]) -> Option<&VerifyRow> {
+    rows.iter()
+        .max_by(|a, b| a.pos_err_au.abs().total_cmp(&b.pos_err_au.abs()))
+}
+
 /// Same comparison against any ephemeris (no quality information).
 pub fn verify_ephemeris<E: PlanetaryEphemeris + ?Sized>(
     eph: &mut E,
@@ -389,4 +398,27 @@ pub fn verify_ephemeris<E: PlanetaryEphemeris + ?Sized>(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worst_absolute_is_not_masked_by_a_larger_relative_error() {
+        let row = |body, pos_err_au| VerifyRow {
+            body,
+            jd_tdb: 2_451_545.0,
+            pos_err_au,
+            vel_err_au_d: 0.0,
+            quality: QualityFlag::Observational,
+        };
+        // Sun at 0.005 AU from the SSB: 1e-6 relative. Pluto at 30 AU: only 7e-10 relative,
+        // but its 2e-8 AU error is the one that breaks a 1e-8 AU limit.
+        let rows = [row(Body::Sun, 5e-9), row(Body::Pluto, 2e-8)];
+        assert_eq!(worst_absolute(&rows).unwrap().body, Body::Pluto);
+        let rows = [row(Body::Pluto, 2e-8), row(Body::Mars, f64::NAN)];
+        assert!(worst_absolute(&rows).unwrap().pos_err_au.is_nan());
+        assert!(worst_absolute(&[]).is_none());
+    }
 }

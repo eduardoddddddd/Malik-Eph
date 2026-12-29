@@ -96,7 +96,11 @@ fn minipack_reproduces_fixture_vectors() {
 
     // Quality flags of the continuous minor-body arc between the windows.
     let mid = JulianDate::from_f64(2_455_000.0);
-    for body in MINOR_BODIES {
+    // The offline fixture predates the inclusion of Pholus.
+    let packed = MINOR_BODIES
+        .into_iter()
+        .filter(|b| fx.state(*b, MINOR_ANCHOR_JD).is_some());
+    for body in packed {
         let (_, q) = pack.state(body, mid).unwrap();
         assert_eq!(q, QualityFlag::NumericalIntegration);
     }

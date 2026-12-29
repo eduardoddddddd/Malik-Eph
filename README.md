@@ -11,7 +11,7 @@
 [![Concurrency](https://img.shields.io/badge/Concurrency-Lock--Free%20Send%20%2B%20Sync-0284c7?style=for-the-badge)](#why-malik-eph)
 [![Apple & Cross-Platform](https://img.shields.io/badge/Targets-macOS%20%7C%20iOS%20%7C%20Windows%20%7C%20Linux%20%7C%20WASM-111827?style=for-the-badge&logo=apple&logoColor=white)](#integrating-into-macos-ios--ipados-xcode--swift)
 
-*Built from first principles on public-domain NASA JPL Chebyshev ephemerides, USNO NOVAS relativistic astrometry, IAU 2000A/2006 + Vondrák (2011) long-term precession, and Rein & Spiegel (2015) `IAS15` 15th-order N-body propagation — with **zero** AGPL/GPL code and **zero** commercial royalties.*
+*Built from first principles on public-domain NASA JPL Chebyshev ephemerides, USNO NOVAS relativistic astrometry, IAU 2006 + Vondrák (2011) long-term precession, IAU 2000B nutation, and Rein & Spiegel (2015) `IAS15` 15th-order N-body propagation — with **zero** AGPL/GPL code and **zero** commercial royalties.*
 
 </div>
 
@@ -59,7 +59,7 @@ Most commercial and open-source astrology or astronomy apps face a hard licensin
   - `MeanNode` & `TrueNode` (osculating instantaneous lunar orbital angular momentum vector $\mathbf{r} \times \mathbf{v}$).
   - `MeanLilith` (Meeus/Chapront mean lunar apogee rigorously projected onto the true ecliptic of date with analytical velocity) & `OsculatingLilith` (instantaneous Laplace-Runge-Lenz eccentricity vector).
 - **Centaurs & Major Asteroids:** **`2060 Chiron`**, **`1 Ceres`**, **`2 Pallas`**, **`3 Juno`**, **`4 Vesta`** (and `5145 Pholus`), carrying explicit provenance flags (`Observational`, `NumericalIntegration`, or `ChaoticExtrapolation` beyond Chiron's ~700 CE Lyapunov horizon).
-- **64 IAU / Hipparcos 3D Fixed Stars:** Propagated with full 6-parameter uniform space motion ($\alpha, \delta, \mu_{\alpha*}, \mu_\delta, \varpi, v_r$) and differential Rømer light-time (Butkevich & Lindegren 2014), annual parallax, solar Shapiro deflection, and relativistic aberration (`Regulus`, `Spica`, `Aldebaran`, `Antares`, `Fomalhaut`, `Sirius`, `Algol`, `Alcyone`, `Vega`, `Arcturus`, etc.; full catalogue provenance and credits in [`crates/malik-eph/STARS.md`](crates/malik-eph/STARS.md)).
+- **64 IAU / Hipparcos 3D Fixed Stars:** Propagated with 6-parameter uniform space motion ($\alpha, \delta, \mu_{\alpha*}, \mu_\delta, \varpi, v_r$) and differential Rømer light-time (Butkevich & Lindegren 2014), annual parallax, solar Shapiro deflection, and relativistic aberration (`Regulus`, `Spica`, `Aldebaran`, `Antares`, `Fomalhaut`, `Sirius`, `Algol`, `Alcyone`, `Vega`, `Arcturus`, etc.; full catalogue provenance and credits in [`crates/malik-eph/STARS.md`](crates/malik-eph/STARS.md)).
 
 ### Coordinate Frames & 12 Sidereal Ayanamsas
 - **Coordinate Frames:** `EclipticTropicalOfDate` (apparent geocentric true ecliptic & equinox of date), `EquatorialOfDate` (apparent RA/Dec of date), and astrometric `Icrs`.
@@ -99,7 +99,7 @@ flowchart TD
 | :--- | :---: | :--- |
 | `malik-eph-core` | `#![forbid(unsafe_code)]` | Core types (`Body`, `HouseSystem`, `QualityFlag`, `JulianDate`, `Vec3`, `Mat3`) & IAU constants |
 | `malik-eph-time` | `#![forbid(unsafe_code)]` | Proleptic Julian/Gregorian calendars (`−4000..+4000`), two-part `JulianDate`, `UTC/TAI/TT/TDB`, $\Delta T$, `ERA`/`GAST` |
-| `malik-eph-format` | `#![forbid(unsafe_code)]` | `.meph` v1 binary Chebyshev container (`CRC32` verified) & lock-free Clenshaw evaluator |
+| `malik-eph-format` | `#![forbid(unsafe_code)]` | `.meph` v1 binary Chebyshev container (`FNV-1a 64` checksum) & lock-free Clenshaw evaluator |
 | `malik-eph-astrometry` | `#![forbid(unsafe_code)]` | Relativistic ICRS → apparent geocentric pipeline, Shapiro *cazimi* regularization, Vondrák 2011, Nodes & Lilith |
 | `malik-eph-houses` | `#![forbid(unsafe_code)]` | 10 spherical-trigonometry house systems, analytical/central speeds & Arctic polar guards |
 | `malik-eph-events` | `#![forbid(unsafe_code)]` | Exact returns/ingresses, retrograde stations, topocentric rise/set/transit & WGS84 Besselian eclipses |
@@ -111,40 +111,70 @@ flowchart TD
 
 ## Data Packs (`.meph`) & Packer CLI
 
-Just like legacy libraries load `.se1` files from an `ephe/` folder, **Malik-Eph** reads compact, `CRC32`-verified **`.meph`** Chebyshev archives. Because `Ephemeris::from_paths` and `malik_eph_open_paths` support **priority cascades**, you can bundle a tiny modern pack inside your mobile app and optionally attach the full 8,000-year historical pack on desktop or on demand:
+Just like legacy libraries load `.se1` files from an `ephe/` folder, **Malik-Eph** reads compact, checksummed (`FNV-1a 64`) **`.meph`** Chebyshev archives. Because `Ephemeris::from_paths` and `malik_eph_open_paths` support **priority cascades**, you can bundle a tiny modern pack inside your mobile app and optionally attach the full 8,000-year historical pack on desktop or on demand:
 
-| Pack Profile | NASA Source Kernel | Epoch Coverage | Measured `.meph` Size (`QuantizedI32`, 16 bodies) | Recommended Use |
+| Pack Profile | NASA Source Kernel | Epoch Coverage | Measured `.meph` Size (`QuantizedI32`, 17 bodies) | Recommended Use |
 | :--- | :--- | :---: | :---: | :--- |
-| **Compact Modern** | `de440s.bsp` (31 MB raw) + Horizons | **1849 – 2150 CE** (300 yrs) | **19.8 MB** | App Store iOS / iPadOS / Web / Mobile apps |
-| **Extended 11-Century** | `de440.bsp` (114 MB raw) + Horizons/IAS15 | **1550 – 2650 CE** (1,100 yrs) | **72.5 MB** | macOS / Windows / Desktop commercial apps |
-| **Full Historical** | `de441_part-1/2.bsp` (3.1 GB raw) + IAS15 | **4000 BCE – 4000 CE** (8,000 yrs) | **~480 MB** | Historical research, servers & on-demand pack |
+| **Compact Modern** | `de440s.bsp` (31 MB raw) + Horizons | **1849 – 2150 CE** (300 yrs) | **20.3 MB** | App Store iOS / iPadOS / Web / Mobile apps |
+| **Extended 11-Century** | `de440.bsp` (114 MB raw) + Horizons/IAS15 | **1550 – 2650 CE** (1,100 yrs) | **74.4 MB** | macOS / Windows / Desktop commercial apps |
+| **Full Historical** | `de441_part-1/2.bsp` (3.1 GB raw) + IAS15 | **4000 BCE – 4000 CE** (8,000 yrs) | **541 MB** | Historical research, servers & on-demand pack |
 
-> **Note:** Calendar conversions (`julday` / `revjul`), sidereal time (`sidereal_time`), all **10 house systems** (`houses` / `houses_armc`), and **mean sidereal Ayanamsas** (`mean_ayanamsa_tt`) are purely analytical and require **no `.meph` file at all**.
+The 17 bodies are the Sun, Moon, eight planets and Pluto (stored with the Earth-Moon barycenter), Chiron, Pholus, Ceres, Pallas, Juno and Vesta. Lunar nodes and Lilith are derived from the Moon. The packs are not stored in this repository: build them as shown below.
+
+> **Note:** Calendar conversions (`julday` / `revjul`), sidereal time (`sidereal_time`), obliquity and nutation (`obliquity_nutation_ut`), equatorial ↔ ecliptic rotation (`cotrans`), all **10 house systems** (`houses` / `houses_armc`), and **mean sidereal Ayanamsas** (`mean_ayanamsa_tt`) are purely analytical and require **no `.meph` file at all**.
 
 ### Generating `.meph` Archives with `malik-eph-packer`
 
 Download public-domain NASA kernels from [`naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/`](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/) and run `malik-eph-packer`:
 
 ```bash
-# 1. Build App Store pack (1550–2650 CE, planets + Moon + Chiron + Ceres/Pallas/Juno/Vesta)
+# 0. Optional: minor-body tables from NASA JPL Horizons (1600-2500 CE, about one minute, 75 MB).
+#    Without --horizons-dir the pack holds the Sun, Moon and planets only.
+cargo run --release -p malik-eph-packer -- fetch-horizons --out-dir data/raw/horizons
+
+# 1. Compact modern pack for mobile apps (1849-2150 CE)
+cargo run --release -p malik-eph-packer -- build-pack \
+  --spk /path/to/de440s.bsp \
+  --horizons-dir data/raw/horizons \
+  --output dist/malik_de440s_1849_2150.meph
+
+# 2. Extended pack (1550-2650 CE)
 cargo run --release -p malik-eph-packer -- build-pack \
   --spk /path/to/de440.bsp \
-  --horizons-dir /path/to/horizons \
-  --encoding quantized \
+  --horizons-dir data/raw/horizons \
   --output dist/malik_de440_1550_2650.meph
 
-# 2. Build Full 8,000-year Historical pack (-4000 to +4000) from DE441
+# 3. Full 8,000-year historical pack (-4000 to +4000) from DE441
 cargo run --release -p malik-eph-packer -- build-pack \
   --spk /path/to/de441_part-1.bsp \
   --spk /path/to/de441_part-2.bsp \
-  --horizons-dir /path/to/horizons \
+  --horizons-dir data/raw/horizons \
   --start-year -4000 --end-year 4000 \
-  --encoding quantized \
   --output dist/malik_de441_full_-4000_4000.meph
 
-# 3. Run massive 4,860-position NASA JPL Horizons validation suite (< 0.0012" physical accuracy)
-cargo run --release -p malik-eph-packer -- validate-de440s
+# 4. Check any finished pack against 4,860 apparent places and 5,206 vectors of NASA JPL Horizons
+cargo run --release -p malik-eph-packer -- validate-de440s --pack dist/malik_de440s_1849_2150.meph
 ```
+
+Tables are matched by file name (`chiron*`, `pholus*`, `ceres*`, `pallas*`, `juno*`, `vesta*`); `build-pack` reports any that is missing. Their step matters: the default 4 days keeps interpolation errors below 0.001", whereas 16-day tables degrade Juno to 0.07".
+
+### Measured Accuracy
+
+Largest differences from NASA JPL Horizons, measured with step 4 on the quantized packs themselves:
+
+| Pack | Common to all bodies | Sun and planets, after removing it | Moon, after removing it | Chiron and asteroids, after removing it |
+| :--- | :---: | :---: | :---: | :---: |
+| DE440s, 1849-2150 | 0.37" | 0.001" | 0.009" | 0.001" |
+| DE440, 1550-2650 | 2.1" | 0.017" (†) | 0.22" | 0.017" (†) |
+| DE441, −4000 to +4000 (checked −3000 to +3000) | 10.9" | 0.0003" | 0.0004" | 0.0005" |
+
+(†) Mostly an artefact of the adjustment, which includes the Moon: the barycentric vectors of the Sun and planets agree with Horizons to 6e-11 AU (about 8 m) in all three packs.
+
+
+- **"Common to all bodies"** is a rigid rotation of the frame of date, not an error of any particular body: Horizons uses the IAU 1976/1980 precession-nutation, corrected with observed Earth orientation where available, while Malik-Eph uses IAU 2006/2000B. It is about 0.05" for 1962-2027 and grows by roughly 0.3" per century outside. A direct, unadjusted comparison with Horizons shows this difference.
+- **"After removing it"** is what remains for each body: the error of the ephemeris, the light-time, deflection and aberration, and the archive encoding.
+- **Moon.** Horizons follows DE441. DE440 and DE441 model the lunar core differently and drift apart away from the present; a 1550-2650 pack built from DE441 instead of DE440 agrees with Horizons to 0.0003".
+- **Not covered by these figures:** Pholus, absent from the bundled fixture (20 separate dates, 1811-2099, agree with Horizons as closely as the other bodies); minor bodies outside 1600-2500 CE (IAS15 integration, flagged through `quality`), and civil dates in antiquity, where the uncertainty of ΔT dominates.
 
 ---
 
@@ -157,7 +187,7 @@ Add `malik-eph` to your `Cargo.toml`:
 malik-eph = { git = "https://github.com/eduardoddddddd/Malik-Eph" }
 ```
 
-```rust
+```rust,no_run
 use std::sync::Arc;
 use malik_eph::{
     Ayanamsa, Body, CalendarDate, CalendarMode, CoordFrame, Ephemeris, FixedStar,
@@ -169,7 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let eph = Arc::new(Ephemeris::from_path("dist/malik_de440_1550_2650.meph")?);
 
     // 1. Civil UTC/UT1 date -> two-part Julian Date (1990-05-15 14:30 UT)
-    let date = CalendarDate::new(1990, 5, 15, 14.5 / 24.0)?;
+    let date = CalendarDate::new(1990, 5, 15, 14.5 / 24.0);
     let ut = eph.julday(date, CalendarMode::Auto)?;
 
     // 2. Planetary, nodal, Lilith & Chiron apparent tropical positions
@@ -196,14 +226,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 5. Exact Solar Return & Local Eclipse check
     let natal_sun = eph.calc_ut(Body::Sun, ut, CoordFrame::EclipticTropicalOfDate)?.lon_deg;
-    let sr_start = eph.julday(CalendarDate::new(2026, 5, 14, 0.0)?, CalendarMode::Gregorian)?;
-    let sr_end   = eph.julday(CalendarDate::new(2026, 5, 17, 0.0)?, CalendarMode::Gregorian)?;
+    let sr_start = eph.julday(CalendarDate::new(2026, 5, 14, 0.0), CalendarMode::Gregorian)?;
+    let sr_end   = eph.julday(CalendarDate::new(2026, 5, 17, 0.0), CalendarMode::Gregorian)?;
     if let Some(jd_sr) = eph.solcross_ut(natal_sun, sr_start, sr_end)? {
         println!("2026 Exact Solar Return JD(UT): {:.6}", jd_sr.as_f64());
     }
 
     let madrid = Observer { geolat_deg: 40.4168, geolon_deg: -3.7038, height_m: 667.0 };
-    let aug_2026 = eph.julday(CalendarDate::new(2026, 8, 12, 18.0 / 24.0)?, CalendarMode::Gregorian)?;
+    let aug_2026 = eph.julday(CalendarDate::new(2026, 8, 12, 18.0 / 24.0), CalendarMode::Gregorian)?;
     if let Some(ecl) = eph.local_eclipse(aug_2026, madrid)? {
         println!("Aug 2026 Solar Eclipse in Madrid: visible={}, mag={:.3}", ecl.visible, ecl.magnitude);
     }
@@ -375,9 +405,12 @@ Body IDs `0..20` (`MALIK_SUN = 0` through `MALIK_VESTA = 20`, including `MALIK_M
 | `swe_julday(y, m, d, hr, cal)` | `malik_eph_julday(MalikDate{y, m, d, hr/24.0}, mode, &jd, ...)` | Returns two-part `MalikJd { high, low }`; `MALIK_AUTO` auto-switches at `1582-10-15` |
 | `swe_revjul(jd, cal, ...)` | `malik_eph_revjul(jd, mode, &date, ...)` | Exact inverse calendar conversion across `−4000..+4000` |
 | `swe_calc_ut(jd, body, SEFLG_SWIEPH\|SEFLG_SPEED, xx, err)` | `malik_eph_calc_ut(h, body, jd, MALIK_TROPICAL, &pos, ...)` | Speeds are **always** computed; pass `MALIK_EQUATORIAL` for `SEFLG_EQUATORIAL` |
-| `swe_fixstar2_ut(name, jd, flags, xx, err)` | `malik_eph_star_hip(name, &hip, ...)` + `malik_eph_star_ut(h, hip, jd, frame, &pos, ...)` | Full 3D 6-parameter Hipparcos space motion + relativistic aberration |
+| `swe_fixstar2_ut(name, jd, flags, xx, err)` | `malik_eph_star_hip(name, &hip, ...)` + `malik_eph_star_ut(h, hip, jd, frame, &pos, ...)` | 3D 6-parameter space motion + relativistic aberration |
 | `swe_get_ayanamsa_ut(jd)` | `malik_eph_ayanamsa_ut(h, MALIK_AYA_LAHIRI, jd, &aya, ...)` | Supports 12 Ayanamsas (`mean` & `apparent`) |
 | `swe_sidtime(jd)` | `malik_eph_sidereal_time(jd, &gast_deg, ...)` | Note: returns **degrees** `[0, 360)` (divide by `15.0` if your caller expects hours) |
+| `swe_calc_ut(jd, SE_ECL_NUT, 0, xx, err)` | `malik_eph_obliquity_nutation_ut(jd, &o, ...)` | `xx[0..3]` = `o.true_obliquity_deg`, `o.mean_obliquity_deg`, `o.nutation_longitude_deg`, `o.nutation_obliquity_deg`; needs no handle |
+| `swe_cotrans(in, out, eps)` | `malik_eph_cotrans(lon, lat, eps, &dir, ...)` | Same sign: `-eps` ecliptic → equatorial, `+eps` equatorial → ecliptic; the distance is unchanged and not passed |
+| `swe_sidtime0(jd, eps, nut)` | `malik_eph_sidereal_time(jd, &gast_deg, ...)` | Obliquity and nutation of date are computed internally; returns degrees |
 | `swe_houses_ex2(jd, 0, lat, lon, sys, cusps, ascmc, ...)` | `malik_eph_houses(jd, lat, lon, sys, &houses, ...)` | **0-indexed** `houses.cusps[0..11]` = Houses `1..12` (legacy `cusps[1..12]` had dummy `cusps[0]`) |
 | `swe_houses_armc_ex2(armc, lat, eps, sys, ...)` | `malik_eph_houses_armc(armc, lat, eps, sys, &houses, ...)` | Same `MalikHouses` struct (`asc`, `mc`, `armc`, `vertex`, `equasc` + speeds) |
 | `swe_solcross_ut(lon, jd0, 0, err)` | `malik_eph_solcross_ut(h, lon, jd0, jd_end, &jd_hit, ...)` | Explicit `[start, end]` search window (e.g. `[jd0, jd0 + 370.0]`) |
@@ -397,7 +430,7 @@ Body IDs `0..20` (`MALIK_SUN = 0` through `MALIK_VESTA = 20`, including `MALIK_M
 - **Relativistic Astrometric Reduction:** Kaplan, G. H., et al. (2011), *User's Guide to NOVAS Version C3.1*, US Naval Observatory Circular 180 (public domain) — iterative barycentric light-time, solar gravitational Shapiro deflection (with smooth solar-disc regularization for *cazimi* superior conjunctions), and special-relativistic Lorentz aberration.
 - **Precession, Nutation & Earth Rotation:** Capitaine, N., Wallace, P. T., & Chapront, J. (2003), *P03* IAU 2006 precession; Vondrák, J., Capitaine, N., & Wallace, P. (2011), *New precession expressions, valid for long time intervals*, *A&A*, 534, A22; McCarthy, D. D., & Luzum, B. J. (2003), IAU 2000B nutation; IAU 2006 Earth Rotation Angle (`ERA`) & `GAST`.
 - **Time Scales & $\Delta T$:** Fairhead, L., & Bretagnon, P. (1990), `TT − TDB`; IERS Bulletin C & `finals2000A` (`1972–present`); Stephenson, F. R., Morrison, L. V., & Hohenkerk, C. Y. (2016/2021), *Measurement of the Earth's rotation: 720 BC to AD 2015*, *Proc. R. Soc. A*, 472, 20160404.
-- **3D Stellar Propagation:** Hipparcos New Reduction (van Leeuwen, F., 2007, *A&A*, 474, 653), IAU Working Group on Star Names (WGSN), and Butkevich, A. G., & Lindegren, L. (2014), *Rigorous treatment of barycentric stellar motion*, *A&A*, 570, A62.
+- **3D Stellar Propagation:** names, HIP numbers and J2000 directions from the IAU Working Group on Star Names (WGSN); proper motions, parallaxes and radial velocities compiled from several published measurements, including the Hipparcos New Reduction (van Leeuwen, F., 2007, *A&A*, 474, 653), as referenced star by star in [`STARS.md`](crates/malik-eph/STARS.md); Butkevich, A. G., & Lindegren, L. (2014), *Rigorous treatment of barycentric stellar motion*, *A&A*, 570, A62.
 - **Eclipse Theory:** Chauvenet, W. (1891) & Explanatory Supplement to the Astronomical Almanac (3rd ed., Urban & Seidelmann, 2013), Besselian fundamental plane geometry on the WGS84 reference ellipsoid.
 
 ---

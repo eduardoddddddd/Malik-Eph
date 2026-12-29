@@ -88,6 +88,11 @@ typedef struct {
     int32_t quality;
 } MalikPosition;
 typedef struct {
+    double true_obliquity_deg, mean_obliquity_deg;
+    double nutation_longitude_deg, nutation_obliquity_deg;
+} MalikObliquityNutation;
+typedef struct { double lon_deg, lat_deg; } MalikDirection; /* or RA, Dec */
+typedef struct {
     double cusps[12], cusp_speeds[12]; /* index 0 = house 1 */
     double asc, mc, armc, vertex, equasc;
     double asc_speed, mc_speed, armc_speed;
@@ -149,11 +154,19 @@ int32_t malik_eph_ayanamsa_tt(const MalikEphHandle *h, int32_t mode, MalikJd tt,
 int32_t malik_eph_ayanamsa_ut(const MalikEphHandle *h, int32_t mode, MalikJd ut, double *out,
                               char *err, size_t err_len);
 
-/* The following five functions need no archive. GAST and ARMC in degrees.
+/* The following eight functions need no archive. GAST and ARMC in degrees.
  * MALIK_AUTO switches calendars at 1582-10-15. No time-scale conversion. */
 int32_t malik_eph_julday(MalikDate date, int32_t mode, MalikJd *out, char *err, size_t err_len);
 int32_t malik_eph_revjul(MalikJd jd, int32_t mode, MalikDate *out, char *err, size_t err_len);
 int32_t malik_eph_sidereal_time(MalikJd ut, double *gast_deg, char *err, size_t err_len);
+int32_t malik_eph_obliquity_nutation_ut(MalikJd ut, MalikObliquityNutation *out,
+                                        char *err, size_t err_len);
+int32_t malik_eph_obliquity_nutation_tt(MalikJd tt, MalikObliquityNutation *out,
+                                        char *err, size_t err_len);
+/* Rotation about the equinox axis. angle_deg = +obliquity converts equatorial to
+ * ecliptic coordinates, -obliquity converts ecliptic to equatorial. */
+int32_t malik_eph_cotrans(double lon_deg, double lat_deg, double angle_deg,
+                          MalikDirection *out, char *err, size_t err_len);
 int32_t malik_eph_houses(MalikJd ut, double lat_deg, double lon_deg, int32_t system,
                          MalikHouses *out, char *err, size_t err_len);
 int32_t malik_eph_houses_armc(double armc_deg, double lat_deg, double true_obliquity_deg,

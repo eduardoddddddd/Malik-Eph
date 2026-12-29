@@ -91,8 +91,9 @@ pub const JD_MINUS_4000: f64 = 260_057.5;
 pub const JD_PLUS_4000: f64 = 3_182_029.5;
 
 /// Main-belt asteroids and centaurs propagated by the packer.
-pub const MINOR_BODIES: [Body; 5] = [
+pub const MINOR_BODIES: [Body; 6] = [
     Body::Chiron,
+    Body::Pholus,
     Body::Ceres,
     Body::Pallas,
     Body::Juno,
@@ -228,6 +229,15 @@ mod tests {
     fn names_roundtrip() {
         for b in PLANETARY_BODIES.iter().chain(MINOR_BODIES.iter()) {
             assert_eq!(body_from_name(body_name(*b)), Some(*b));
+        }
+    }
+
+    #[test]
+    fn every_minor_body_can_be_fetched() {
+        // `build-pack` and `fetch-horizons` iterate over this list: Pholus was once missing.
+        assert!(MINOR_BODIES.contains(&Body::Pholus));
+        for b in MINOR_BODIES {
+            assert!(crate::horizons::horizons_command(b).is_some(), "{b:?}");
         }
     }
 

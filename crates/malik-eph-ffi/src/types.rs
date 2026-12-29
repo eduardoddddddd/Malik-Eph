@@ -116,6 +116,37 @@ impl From<malik_eph::ApparentPosition> for MalikPosition {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MalikObliquityNutation {
+    pub true_obliquity_deg: f64,
+    pub mean_obliquity_deg: f64,
+    pub nutation_longitude_deg: f64,
+    pub nutation_obliquity_deg: f64,
+}
+impl From<malik_eph::ObliquityNutation> for MalikObliquityNutation {
+    fn from(o: malik_eph::ObliquityNutation) -> Self {
+        Self {
+            true_obliquity_deg: o.true_obliquity_deg,
+            mean_obliquity_deg: o.mean_obliquity_deg,
+            nutation_longitude_deg: o.nutation_longitude_deg,
+            nutation_obliquity_deg: o.nutation_obliquity_deg,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MalikDirection {
+    pub lon_deg: f64,
+    pub lat_deg: f64,
+}
+impl From<(f64, f64)> for MalikDirection {
+    fn from((lon_deg, lat_deg): (f64, f64)) -> Self {
+        Self { lon_deg, lat_deg }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MalikHouses {
     pub cusps: [f64; 12],
     pub cusp_speeds: [f64; 12],

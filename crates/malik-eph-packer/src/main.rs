@@ -6,8 +6,10 @@
 //!                             [--start-year <yr> | --start-jd <jd>]
 //!                             [--end-year <yr>   | --end-jd <jd>]
 //!                             [--encoding quantized|float64] --output <archive.meph>
+//! malik-eph-packer fetch-horizons   --out-dir <dir> [--step-days 4]
 //! malik-eph-packer fetch-validation [--out tests/fixtures/nasa_horizons_validation.json]
-//! malik-eph-packer validate-de440s  [--cache data/cache] [--fixture <json>] [--max-arcsec 0.02]
+//! malik-eph-packer validate-de440s  [--pack <archive.meph>] [--cache data/cache]
+//!                                   [--fixture <json>] [--max-arcsec 0.02]
 //! ```
 
 use std::fs::File;
@@ -17,17 +19,24 @@ use std::process::ExitCode;
 
 use malik_eph_core::Body;
 use malik_eph_format::{Encoding, MephReader};
-use malik_eph_packer::constants::{body_name, EMRAT, JD_J2000, MINOR_BODIES, PLANETARY_BODIES};
-use malik_eph_packer::horizons::parse_vectors;
+use malik_eph_packer::constants::{
+    body_name, EMRAT, JD_1600, JD_2500, JD_J2000, MINOR_BODIES, PLANETARY_BODIES,
+};
+use malik_eph_packer::horizons::{
+    fetch_vectors, parse_vectors, write_vectors, TimeSpec, VectorsQuery, MAX_ROWS_PER_REQUEST,
+};
 use malik_eph_packer::pack::{
     fit_body, pack_planetary, propagate_minor_bodies, table_quality, write_meph, MinorBodyJob,
 };
-use malik_eph_packer::reference::verify_pack;
+use malik_eph_packer::reference::{verify_pack, worst_absolute};
 use malik_eph_packer::validation::{
     compare_apparent, de440s, fetch_validation_fixture, frame_fits, summarize, ValidationFixture,
     APPARENT_BODIES,
 };
 use malik_eph_packer::{PackerError, PlanetaryEphemeris, PosVel, Result, SpkFile, TabulatedStates};
+
+/// Largest accepted position error of any barycentric vector (AU), about 1.5 km.
+const MAX_VECTOR_AU: f64 = 1e-8;
 
 const DEFAULT_FIXTURE: &str = "tests/fixtures/nasa_horizons_validation.json";
 
@@ -109,13 +118,6 @@ fn year_to_jd(year: f64) -> f64 {
 }
 
 fn load_horizons_tables(dir: &Path) -> Result<Vec<(Body, TabulatedStates)>> {
-    let entries = [
-        (Body::Chiron, "chiron"),
-        (Body::Ceres, "ceres"),
-        (Body::Pallas, "pallas"),
-        (Body::Juno, "juno"),
-        (Body::Vesta, "vesta"),
-    ];
     let read_dir =
         std::fs::read_dir(dir).map_err(|e| PackerError::Io(format!("{}: {e}", dir.display())))?;
     let files: Vec<PathBuf> = read_dir
@@ -124,12 +126,17 @@ fn load_horizons_tables(dir: &Path) -> Result<Vec<(Body, TabulatedStates)>> {
         .collect();
 
     let mut out = Vec::new();
-    for (body, prefix) in entries {
+    for body in MINOR_BODIES {
+        let prefix = body_name(body).to_ascii_lowercase();
         let Some(path) = files.iter().find(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.to_ascii_lowercase().starts_with(prefix))
+                .is_some_and(|n| n.to_ascii_lowercase().starts_with(&prefix))
         }) else {
+            println!(
+                "No Horizons table `{prefix}*` in {}: {body:?} left out",
+                dir.display()
+            );
             continue;
         };
         let txt = std::fs::read_to_string(path)
@@ -299,6 +306,47 @@ fn build_pack(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Downloads the minor-body tables read by `build-pack --horizons-dir` (JPL arc 1600..2500).
+fn fetch_horizons(args: &[String]) -> Result<()> {
+    let dir = PathBuf::from(
+        arg(args, "--out-dir")
+            .ok_or_else(|| PackerError::Argument("missing --out-dir <dir>".into()))?,
+    );
+    let step = arg(args, "--step-days").map_or(Ok(4), |s| {
+        s.parse::<u32>()
+            .ok()
+            .filter(|d| (1..=32).contains(d))
+            .ok_or_else(|| PackerError::Argument(format!("--step-days {s} (expected 1..=32)")))
+    })?;
+    std::fs::create_dir_all(&dir)?;
+    // Horizons serves one request at a time per client, so the tables are fetched in series.
+    for body in MINOR_BODIES {
+        let mut rows = Vec::new();
+        let mut start = JD_1600;
+        while start < JD_2500 {
+            let stop = (start + f64::from(step) * (MAX_ROWS_PER_REQUEST - 1) as f64).min(JD_2500);
+            let time = TimeSpec::Range {
+                start,
+                stop,
+                step_days: f64::from(step),
+            };
+            rows.extend(fetch_vectors(&VectorsQuery::for_body(body, time)?)?);
+            start = stop;
+        }
+        // The arc is rarely a multiple of the step: close it with its exact end.
+        if rows.last().is_some_and(|r| r.jd_tdb < JD_2500) {
+            let time = TimeSpec::List(vec![JD_2500]);
+            rows.extend(fetch_vectors(&VectorsQuery::for_body(body, time)?)?);
+        }
+        rows.dedup_by(|a, b| a.jd_tdb == b.jd_tdb);
+        let name = body_name(body).to_ascii_lowercase();
+        let path = dir.join(format!("{name}_1600_2500_{step}d.txt"));
+        std::fs::write(&path, write_vectors(body, &rows))?;
+        println!("{}: {} rows", path.display(), rows.len());
+    }
+    Ok(())
+}
+
 fn fetch(args: &[String]) -> Result<()> {
     let out = PathBuf::from(arg(args, "--out").unwrap_or_else(|| DEFAULT_FIXTURE.into()));
     let fx = fetch_validation_fixture(|m| println!("{m}"))?;
@@ -327,11 +375,19 @@ fn validate(args: &[String]) -> Result<bool> {
         })
         .transpose()?
         .unwrap_or(0.02);
-    let bsp = cache.join("de440s.bsp");
-    let size = de440s::download_if_missing(de440s::DE440S_URL, &bsp)?;
-    println!("{} ({size} bytes)", bsp.display());
-    let meph_path = cache.join("de440s.meph");
-    let bytes = pack_cached(&bsp, &meph_path)?;
+    // Either an archive ready for distribution or a fresh Float64 re-pack of de440s.bsp.
+    let (meph_path, bytes) = if let Some(p) = arg(args, "--pack").map(PathBuf::from) {
+        let bytes =
+            std::fs::read(&p).map_err(|e| PackerError::Io(format!("{}: {e}", p.display())))?;
+        (p, bytes)
+    } else {
+        let bsp = cache.join("de440s.bsp");
+        let size = de440s::download_if_missing(de440s::DE440S_URL, &bsp)?;
+        println!("{} ({size} bytes)", bsp.display());
+        let p = cache.join("de440s.meph");
+        let bytes = pack_cached(&bsp, &p)?;
+        (p, bytes)
+    };
     let pack = MephReader::new(&bytes)?;
     let (lo, hi) = (pack.start_jd(), pack.end_jd());
     println!(
@@ -387,23 +443,23 @@ fn validate(args: &[String]) -> Result<bool> {
     }
 
     let rows = verify_pack(&pack, &fx.as_reference_fixture());
-    let max_ang = rows
-        .iter()
-        .map(|r| {
-            let d = fx
-                .record(r.body)
-                .and_then(|rec| rec.vectors.iter().find(|v| v[0] == r.jd_tdb))
-                .map_or(1.0, |v| (v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt());
-            (r.pos_err_au / d.max(1e-3), r.body, r.pos_err_au)
-        })
-        .fold((0.0, Body::Sun, 0.0), |a, b| if b.0 > a.0 { b } else { a });
     println!(
-        "\n3) {} barycentric vectors (DE440s pack vs Horizons DE441): worst {:?} |dr| = {:.3e} AU",
-        rows.len(),
-        max_ang.1,
-        max_ang.2
+        "\n3) {} barycentric vectors (pack vs Horizons DE441), largest |dr| per body (AU):",
+        rows.len()
     );
-    ok &= rows.len() >= 1000 && max_ang.2 < 1e-8;
+    for body in APPARENT_BODIES.into_iter().chain([Body::Earth]) {
+        let of_body: Vec<_> = rows.iter().filter(|r| r.body == body).copied().collect();
+        if let Some(w) = worst_absolute(&of_body) {
+            println!(
+                "   {:<8} {:>6} max {:.3e}",
+                body_name(body),
+                of_body.len(),
+                w.pos_err_au
+            );
+        }
+    }
+    // Every row is held to the limit, whatever its distance (a NaN fails too).
+    ok &= rows.len() >= 1000 && worst_absolute(&rows).is_some_and(|w| w.pos_err_au < MAX_VECTOR_AU);
     println!("{}", if ok { "PASS" } else { "FAIL" });
     Ok(ok)
 }
@@ -430,8 +486,9 @@ fn usage() {
          malik-eph-packer build-pack --spk <kernel.bsp> [--spk <part2.bsp>] [--horizons-dir <dir>]\n                              \
          [--start-year <yr> | --start-jd <jd>] [--end-year <yr> | --end-jd <jd>]\n                              \
          [--encoding quantized|float64] --output <archive.meph>\n  \
+         malik-eph-packer fetch-horizons --out-dir <dir> [--step-days 4]\n  \
          malik-eph-packer fetch-validation [--out {DEFAULT_FIXTURE}]\n  \
-         malik-eph-packer validate-de440s [--cache data/cache] [--fixture {DEFAULT_FIXTURE}] [--max-arcsec 0.02]"
+         malik-eph-packer validate-de440s [--pack <archive.meph>] [--cache data/cache] [--fixture {DEFAULT_FIXTURE}] [--max-arcsec 0.02]"
     );
 }
 
@@ -439,6 +496,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("build-pack") => build_pack(&args).map(|()| true),
+        Some("fetch-horizons") => fetch_horizons(&args).map(|()| true),
         Some("fetch-validation") => fetch(&args).map(|()| true),
         Some("validate-de440s") => validate(&args),
         _ => {
